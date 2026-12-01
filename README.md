@@ -42,13 +42,15 @@ Everything runs on Render: a web service, Postgres, and a cron job every 15 minu
 
 **No unrequested trips.** The agents, alerts and newsletter never suggest traveling to a drop or event. They say where it is and stop. The one exception is a drop in a city you already have a trip planned to.
 
+**Web searches.** On Dec 1, 2026, the eight web-search sources that had never returned a result were removed, BAA and Millrose searches moved to every three days on Haiku, and topics left with no source were paused (resume them from Topics).
+
 **Travel topic.** OMAAT posts need a score of 8 to become a thread, and only score that high when they touch an upcoming trip, a region you watch, a Boston departure, or a deal with real value.
 
 **Topic ideas.** Before the Sunday email goes out, every suggested feed and page is fetched once. Sources that fail or come back empty are dropped, and an idea with no working source isn't sent. Adding an idea fetches its sources right away; any that come back empty are flagged on the Topics page and in the newsletter footer.
 
 **Newsletter limits.** Each edition covers at most 2 threads per topic (alerts always make it), so one busy topic can't fill it.
 
-**Morning brief, evening column.** The 6am edition is a three-minute brief: what to act on today, a few overnight bullets, reading-list one-liners and trips within a week. The 7pm edition is the full column, and YouTube videos and trip reports wait for it.
+**One email a day.** The newsletter goes out at 7pm and covers everything since the last one. The 6am three-minute brief is off by default; turn it back on under Settings → Schedule. Both daily cycles (5am and 6pm) still run, so alerts and the board stay current.
 
 **No repeats.** Each edition records which posts of each thread it covered. A covered thread only comes back when it has new posts, and then only those posts are shown to the writer, marked as a follow-up.
 

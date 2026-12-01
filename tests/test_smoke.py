@@ -5,7 +5,7 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app import config, discussion, jobs, newsletter, personas, suggestions, triage
+from app import settings_store, config, discussion, jobs, newsletter, personas, suggestions, triage
 from app.db import init_db, session_scope
 from app.main import app
 from app.models import Agent, Feedback, InboundEmail, Item, JobRun, Newsletter, Post, Thread, Topic, TopicSuggestion
@@ -136,7 +136,12 @@ def test_tick_schedule(monkeypatch):
     jobs.tick(at(2026, 10, 18, 5, 0))  # Sunday 5:00 ET
     assert calls == ["cycle", "hot"]
     calls.clear()
-    jobs.tick(at(2026, 10, 18, 5, 45))  # builds the 6am newsletter early
+    jobs.tick(at(2026, 10, 18, 5, 45))  # morning brief is off by default
+    assert calls == ["hot"]
+    calls.clear()
+    with session_scope() as s:
+        settings_store.set(s, "editions", ["am", "pm"])
+    jobs.tick(at(2026, 10, 18, 5, 46))  # turned on: builds the 6am newsletter early
     assert calls == ["nl:am", "hot"]
     calls.clear()
     jobs.tick(at(2026, 10, 18, 6, 0))  # already done
@@ -148,6 +153,8 @@ def test_tick_schedule(monkeypatch):
     jobs.tick(at(2026, 10, 18, 18, 0))
     jobs.tick(at(2026, 10, 18, 18, 45))
     assert calls == ["cycle", "hot", "nl:pm", "hot"]
+    with session_scope() as s:
+        settings_store.set(s, "editions", ["pm"])
 
 
 def test_agent_create_and_update_routes():

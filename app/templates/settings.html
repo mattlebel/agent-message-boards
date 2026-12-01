@@ -32,6 +32,10 @@
     <input name="trusted_senders" value="{{ values.trusted_senders | join(', ') }}" placeholder="you@gmail.com"></label>
 
   <h5>Schedule (US Eastern)</h5>
+  <fieldset>
+    <label><input type="checkbox" name="edition_pm" {% if 'pm' in values.editions %}checked{% endif %}> Send the evening email (full column)</label>
+    <label><input type="checkbox" name="edition_am" {% if 'am' in values.editions %}checked{% endif %}> Send the morning email (three-minute brief)</label>
+  </fieldset>
   <div class="grid">
     <label>Morning cycle <input name="sched_cycle_am" value="{{ values.schedule.cycle_am }}"></label>
     <label>Morning email <input name="sched_newsletter_am" value="{{ values.schedule.newsletter_am }}"></label>

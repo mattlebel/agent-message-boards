@@ -29,15 +29,6 @@ TOPICS = [
             {"kind": "page_watch", "name": "inciardiprints.com home", "config": {"url": "https://inciardiprints.com/"}, "interval_minutes": 30},
             {"kind": "sitemap", "name": "inciardiprints.com new pages", "config": {"url": "https://inciardiprints.com/sitemap.xml"}, "interval_minutes": 60},
             {"kind": "shopify", "name": "Inciardi shop products", "config": {"url": "https://inciardiprints.com"}, "interval_minutes": 60},
-            {"kind": "websearch", "name": "Venue announcements and pop-ups", "interval_minutes": 360, "config": {
-                "query": "Inciardi mini print vending machine: new host locations, limited-time machines, pop-ups, collab or venue-exclusive print series",
-                "instructions": "Look for museums, bookstores, cafes, shops and events announcing a machine or exclusive prints, "
-                                "and posts from @inciardimachines / @inciardiprints. Skip origin-story features.",
-                "days": 4}},
-            {"kind": "websearch", "name": "Collector chatter (Instagram, TikTok)", "interval_minutes": 720, "config": {
-                "query": "Inciardi mini prints collectors: new prints pulled, rare finds, trades, machine restocks",
-                "domains": "instagram.com, tiktok.com",
-                "days": 5}},
         ],
     },
     {
@@ -81,11 +72,7 @@ TOPICS = [
             "Skip clubs far from Back Bay unless it's a big event."
         ),
         "sources": [
-            {"kind": "websearch", "name": "Back Bay group runs", "interval_minutes": 1440, "config": {
-                "model": "claude-haiku-5-5",
-                "query": "Back Bay Boston group runs and run clubs this week: Tracksmith Newbury Street, Dick's Sporting Goods run club, Boylston Street running stores",
-                "days": 7}},
-            {"kind": "websearch", "name": "BAA and Boston races", "interval_minutes": 1440, "config": {
+            {"kind": "websearch", "name": "BAA and Boston races", "interval_minutes": 4320, "config": {
                 "model": "claude-haiku-5-5",
                 "query": "Boston Athletic Association (BAA) news, Boston Marathon registration and qualifying, mile races in Boston", "days": 4}},
         ],
@@ -374,6 +361,38 @@ def _instagram_every_30(session: Session) -> str:
     return f"{len(rows)} feeds now checked every 30 minutes"
 
 
+EMPTY_SEARCHES = [
+    "Venue announcements and pop-ups", "Collector chatter (Reddit, Instagram, TikTok)",
+    "Collector chatter (Instagram, TikTok)", "Back Bay group runs", "Amtrak Northeast sale", "Open mile races Boston",
+    "Chicago 2027 drawing results and charity entries",
+    "London Marathon charity, tour-operator places and ballot dates", "Boston pro indoor meet 2027 tickets",
+]
+RARE_SEARCHES = ["BAA and Boston races", "Millrose Games Wanamaker Mile 2027 field and tickets"]
+
+
+def _drop_empty_searches(session: Session) -> str:
+    """Web searches that never returned a result go; two that rarely do drop to every 3 days on Haiku.
+    Topics left with no active source are paused (they can be resumed from Topics)."""
+    removed, slowed, paused = [], [], []
+    touched: set[int] = set()
+    for src in list(session.scalars(select(Source).where(Source.kind == "websearch"))):
+        if src.name in EMPTY_SEARCHES:
+            touched.add(src.topic_id)
+            removed.append(src.name)
+            session.delete(src)
+        elif src.name in RARE_SEARCHES:
+            src.interval_minutes = 4320
+            src.config = {**(src.config or {}), "model": "claude-haiku-5-5"}
+            slowed.append(src.name)
+    session.flush()
+    for topic in session.scalars(select(Topic).where(Topic.id.in_(touched or {0}))):
+        if not any(s.active for s in topic.sources) and topic.active:
+            topic.active = False
+            paused.append(topic.name)
+    return (f"removed {len(removed)} searches; every 3 days on Haiku: {', '.join(slowed) or 'none'}; "
+            f"paused: {', '.join(paused) or 'none'}")
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -387,6 +406,7 @@ MIGRATIONS = [
     ("2026-11-19-no-trip-suggestions", _no_trip_suggestions),
     ("2026-11-21-drop-listings-and-miniprint", _drop_listings_and_miniprint),
     ("2026-11-21-instagram-every-30", _instagram_every_30),
+    ("2026-12-01-drop-empty-searches", _drop_empty_searches),
 ]
 
 

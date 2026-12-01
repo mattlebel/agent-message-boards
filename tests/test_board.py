@@ -145,3 +145,28 @@ def test_drop_listings_and_miniprint():
         t.description, t.urgent_criteria = old
         if created:
             s.delete(t)
+
+
+def test_drop_empty_searches():
+    from app.models import Source
+    from app.seed import _drop_empty_searches
+
+    init_db()
+    with session_scope() as s:
+        t, created = _topic(s, "empty-search-test")
+        k, created_k = _topic(s, "keeps-a-source")
+        dead = Source(topic_id=t.id, kind="websearch", name="Amtrak Northeast sale", config={"query": "q"})
+        dead2 = Source(topic_id=k.id, kind="websearch", name="Boston pro indoor meet 2027 tickets", config={"query": "q"})
+        rare = Source(topic_id=k.id, kind="websearch", name="Millrose Games Wanamaker Mile 2027 field and tickets",
+                      config={"query": "q"})
+        s.add_all([dead, dead2, rare])
+        s.flush()
+        note = _drop_empty_searches(s)
+        s.flush()
+        assert not t.active and k.active, note
+        assert rare.interval_minutes == 4320 and rare.config["model"] == "claude-haiku-5-5"
+        assert s.get(Source, dead.id) is None and s.get(Source, dead2.id) is None
+        s.delete(rare)
+        for topic, made in ((t, created), (k, created_k)):
+            if made:
+                s.delete(topic)

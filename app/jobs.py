@@ -188,6 +188,7 @@ def tick(now: datetime | None = None) -> None:
                 log.info("paused")
                 return
             sched = settings_store.get(s, "schedule")
+            editions = [e for e in ("am", "pm") if e in (settings_store.get(s, "editions") or [])]
         day = now.strftime("%Y-%m-%d")
 
         for slot in ("am", "pm"):
@@ -195,7 +196,7 @@ def tick(now: datetime | None = None) -> None:
             if start <= now < start + timedelta(hours=6):
                 run_job("cycle", cycle, key=f"cycle:{day}:{slot}")
 
-        for slot in ("am", "pm"):
+        for slot in editions:
             deliver = _at(now, sched[f"newsletter_{slot}"])
             # Build up to 20 minutes early and let Resend deliver on the minute.
             if deliver - timedelta(minutes=20) <= now < deliver + timedelta(hours=3):

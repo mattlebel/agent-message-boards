@@ -52,6 +52,7 @@ DEFAULTS: dict[str, Any] = {
         "weekly_weekday": 6,  # Monday=0 .. Sunday=6
         "weekly_time": "15:00",
     },
+    "editions": ["pm"],  # which daily newsletters go out: "am" (6am brief) and/or "pm" (7pm column)
     "recipients": [],  # empty = EMAIL_TO env var
     "trusted_senders": [],  # besides ALLOWED_EMAIL_DOMAIN: who may use read@ and ask@
     "style_guide": "",  # empty = built-in anti-"LLM speak" rules in app/style.py

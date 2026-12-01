@@ -1,4 +1,4 @@
-"""The twice-daily recap (a Money Stuff parody) and urgent alert emails."""
+"""The daily recap (a Money Stuff parody; evening by default, optional morning brief) and alert emails."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from app.triage import AlertDecision
 
 log = logging.getLogger(__name__)
 
-STYLE_GUIDE = """You write a twice-daily email newsletter that recaps a private message board.
+STYLE_GUIDE = """You write a daily email newsletter that recaps a private message board.
 It's a loving parody of Matt Levine's "Money Stuff" from Bloomberg: the same shape and spirit, with your own
 original jokes and sentences. Never copy his actual text, never claim to be him, and don't mention him.
 
@@ -82,8 +82,8 @@ Structure and Length rules above (voice and everything else still apply).
   the material has them.
 - At most one footnote and one image. Longer explanations wait for the evening edition."""
 
-EVENING_NOTE = ("This is the EVENING edition: the full column described above. YouTube videos and trip "
-                "reports are saved for this edition.")
+EVENING_NOTE = ("This is the EVENING edition: the full column described above, covering everything since the "
+                "last edition. Anything to act on in the next day or two goes up top.")
 
 
 class _Edition(BaseModel):
