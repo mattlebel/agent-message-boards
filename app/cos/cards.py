@@ -29,7 +29,7 @@ DEFAULT_ACTIONS = {
                  {"verb": "mute", "label": "Not for me"}],
     "fyi": [{"verb": "done", "label": "Thanks"}, {"verb": "less", "label": "Less like this"}],
 }
-VERBS = {"done", "snooze", "mute", "less", "undo", "more", "task"}
+VERBS = {"done", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
 
 
 def subject_key(*parts: str) -> str:
@@ -132,6 +132,9 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
                 rule.active = False
         card.status, card.action_taken, card.acted_at, card.undo = "open", "", None, {}
         return "Undone. It's back on your desk."
+    if verb == "unmute":
+        subj.state = "done"  # quiet for these facts, but new facts can bring it back
+        return "Unmuted. New developments on this will reach you again."
     card.undo = {"state": subj.state,
                  "snooze_until": subj.snooze_until.isoformat() if subj.snooze_until else None}
     card.status, card.action_taken, card.acted_at = "acted", verb, now
@@ -140,7 +143,7 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
         return "Done."
     if verb == "snooze":
         subj.state, subj.snooze_until = "snoozed", snooze_until(arg, now)
-        return f"Okay. Quiet until {subj.snooze_until:%a %b %-d}."
+        return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
     if verb == "mute":
         subj.state = "muted"
         return "Got it. Not for you."
@@ -153,6 +156,44 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
         return "Noted. You'll see less like this."
     # "more" and "task" start work (research, a trip task); the card stays acted until the result arrives.
     return "On it. You'll get a card when it's ready."
+
+
+AREA_LABELS = {"inciardi": "Inciardi", "races": "Races", "running": "Running", "trips": "Trips", "travel": "Travel",
+               "wallet": "Wallet", "deals": "Deals", "reading": "Reading list", "youtube": "YouTube", "other": ""}
+ACTION_WORDS = {"done": "Done", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
+                "more": "Looking into it", "task": "Task started"}
+
+
+def confirmation(session: Session, card: Card) -> str:
+    """The line shown after a button: matches what apply_action returned."""
+    subj = session.get(Subject, card.subject_id)
+    verb = card.action_taken
+    if card.status == "open":
+        return "It's back on your desk."
+    if verb == "snooze" and subj.snooze_until:
+        return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
+    return {"done": "Done.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
+            "more": "On it. You'll get a card when it's ready.", "task": "On it."}.get(verb, "Done.")
+
+
+def record_reason(session: Session, card: Card, reason: str) -> None:
+    """The optional "why" after Not for me / Less like this becomes part of a learned instruction."""
+    reason = (reason or "").strip()[:200]
+    if not reason:
+        return
+    card.reason = reason
+    if card.status != "acted" or card.action_taken not in ("mute", "less"):
+        return
+    subj = session.get(Subject, card.subject_id)
+    rule = session.get(Instruction, (card.undo or {}).get("instruction_id")) if (card.undo or {}).get("instruction_id") else None
+    if rule is not None:
+        rule.text = f"Less like this: {card.title} ({reason})"
+        return
+    rule = Instruction(text=f"Not for me: {card.title} ({reason})", area=subj.area if subj else "",
+                       source="learned", from_card_id=card.id)
+    session.add(rule)
+    session.flush()
+    card.undo = {**(card.undo or {}), "instruction_id": rule.id}
 
 
 def wake_snoozed(session: Session, now: datetime | None = None) -> list[Card]:

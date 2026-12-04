@@ -1,26 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Trips{% endblock %}
 {% block content %}
-<h2>Trips</h2>
-<p class="muted">Add a trip and the board looks for events and ideas there. Forward confirmations and anything
-  trip-related to <b>travel-planning@{{ config.INBOUND_DOMAIN }}</b> and it's filed into the right trip.
-  Trips starting within 45 days show up in the newsletter.</p>
+<div class="page-head"><h2>Trips</h2><a class="b pri" href="#add-trip" onclick="document.getElementById('add-trip').open = true">Add a trip</a></div>
+<p class="lede-m">Your Chief of Staff plans around these: a check-in a week out, tasks you give it, and drops in cities you're visiting. Forward confirmations to <b>travel-planning@{{ config.INBOUND_DOMAIN }}</b> and they're filed here.</p>
 
+<div>
 {% for t in upcoming %}
-<article>
-  <header class="btn-row" style="justify-content: space-between;">
-    <div><a href="/trips/{{ t.id }}"><b>{{ t.name }}</b></a> <span class="muted">{{ t.destination }}</span></div>
-    <span class="pill {{ 'alert' if countdown(t) in ('today', 'tomorrow', 'under way') else '' }}">{{ countdown(t) }}</span>
-  </header>
-  <p class="small muted" style="margin:0;">{{ when_label(t.start_date) }}{% if t.end_date and t.end_date != t.start_date %} to {{ when_label(t.end_date) }}{% endif %}</p>
-</article>
-{% else %}
-<p class="muted">No upcoming trips yet.</p>
+  <div class="trip-row"><span><a href="/trips/{{ t.id }}" style="text-decoration:none;color:inherit"><b>{{ t.name }}</b></a><span class="src">{{ t.destination }}{% if meta[t.id] %} · {{ meta[t.id] }}{% endif %}</span></span>
+    <span class="pill {{ 'alert' if countdown(t) in ('today', 'tomorrow', 'under way') else '' }}">{{ countdown(t) }}</span></div>
 {% endfor %}
+{% for t in past %}
+  <div class="trip-row"><span><a href="/trips/{{ t.id }}" style="text-decoration:none;color:inherit"><b>{{ t.name }}</b></a><span class="src">{{ meta[t.id] }}</span></span><span class="pill">past</span></div>
+{% endfor %}
+</div>
+{% if not upcoming %}<div class="strip"><span>No upcoming trips. Add one and the Chief of Staff starts watching for events and drops there.</span><a class="lk" href="#add-trip" onclick="document.getElementById('add-trip').open = true">Add a trip</a></div>{% endif %}
 
-<details {% if not upcoming %}open{% endif %}>
-  <summary role="button" class="outline">Add a trip</summary>
-  <form method="post" action="/trips">
+<details id="add-trip" style="margin-top:18px" {% if not upcoming and not past %}open{% endif %}>
+  <summary class="lk" style="list-style:none;cursor:pointer">Add a trip</summary>
+  <form method="post" action="/trips" style="margin-top:10px">
     <div class="grid">
       <label>Name <input name="name" required placeholder="Japan in March"></label>
       <label>Destination <input name="destination" placeholder="Tokyo, Kyoto"></label>
@@ -30,8 +27,8 @@
       <label>End <input type="date" name="end_date"></label>
     </div>
     <label>Flights (optional) <textarea name="flights" rows="2" placeholder="JL7 BOS-NRT Mar 3 10:55; JL8 NRT-BOS Mar 12"></textarea></label>
-    <label>Notes for the planner (optional) <textarea name="notes" rows="2" placeholder="Want a long run along the Kamo River, sushi counter one night, anything Inciardi-adjacent"></textarea></label>
-    <button type="submit">Add trip</button>
+    <label>Notes for the planner (optional) <textarea name="notes" rows="2" placeholder="Want a long run along the Kamo River, sushi counter one night"></textarea></label>
+    <button class="b pri" type="submit">Add trip</button>
   </form>
 </details>
 
@@ -58,8 +55,5 @@
 </table>
 {% endif %}
 
-{% if past %}
-<h4>Past trips</h4>
-<ul class="small">{% for t in past %}<li><a href="/trips/{{ t.id }}">{{ t.name }}</a> <span class="muted">{{ when_label(t.start_date) }}</span></li>{% endfor %}</ul>
-{% endif %}
+<p class="small muted" style="margin-top:24px"><a href="/travel">Trip reports</a> for the regions you watch.</p>
 {% endblock %}

@@ -51,6 +51,10 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Agent Message Board", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+from app.cos.web import router as cos_router  # noqa: E402
+
+app.include_router(cos_router)
 app.add_middleware(
     SessionMiddleware,
     secret_key=config.SECRET_KEY,
@@ -106,11 +110,20 @@ templates.env.filters["et"] = _et
 templates.env.filters["ago"] = _ago
 templates.env.filters["post"] = _render_post
 templates.env.globals["config"] = config
+templates.env.filters["action_word"] = lambda verb: __import__("app.cos.cards", fromlist=["x"]).ACTION_WORDS.get(verb, verb or "")
+templates.env.filters["host"] = lambda url: (__import__("urllib.parse", fromlist=["x"]).urlparse(url or "").hostname or url or "").removeprefix("www.")
 
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
     ctx.setdefault("user", current_user(request))
     ctx.setdefault("flash", request.session.pop("flash", None))
+    ctx.setdefault("undo_card", request.session.pop("undo_card", None) if ctx["flash"] else None)
+    if ctx["user"]:
+        from app.cos import web as cos_web
+
+        with session_scope() as s:
+            ctx.setdefault("cos_mode", settings_store.get(s, "cos_mode"))
+            ctx.setdefault("desk_counts", cos_web.desk_counts(s))
     ctx.setdefault("nav", name.split(".")[0])
     return templates.TemplateResponse(request, name, ctx)
 
@@ -196,7 +209,7 @@ def healthz():
 # --- the board ------------------------------------------------------------------------
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/board", response_class=HTMLResponse)
 def board(request: Request, topic: str = "", page: int = 1, user=Depends(require_user),
           session: Session = Depends(get_session)):
     topics = list(session.scalars(select(Topic).order_by(Topic.priority.desc(), Topic.name)))
@@ -224,7 +237,7 @@ def board(request: Request, topic: str = "", page: int = 1, user=Depends(require
         "agents": session.scalar(select(func.count(Agent.id)).where(Agent.active)) or 0,
     }
     return render(request, "board.html", topics=topics, threads=threads, counts=counts, current=current,
-                  page=page, has_more=has_more, stats=stats)
+                  page=page, has_more=has_more, stats=stats, nav="board")
 
 
 @app.get("/r/{key}")
@@ -706,8 +719,22 @@ def trips_page(request: Request, user=Depends(require_user), session: Session = 
     all_trips = list(session.scalars(select(Trip).order_by(Trip.start_date)))
     upcoming = trips.upcoming(session)
     past = [t for t in all_trips if t not in upcoming]
+    meta = {}
+    for t in all_trips:
+        items = trips.items_for(session, t)
+        kinds = sorted({trips.KIND_LABELS[b.kind].lower() for b in items["bookings"]})
+        n_tasks = len(trips.tasks_for(session, t))
+        when = ""
+        if t.start_date:
+            end = t.end_date or t.start_date
+            when = f"{t.start_date:%b %-d}" + (f"–{end:%-d}" if end.month == t.start_date.month and end != t.start_date
+                                               else (f"–{end:%b %-d}" if end != t.start_date else ""))
+        bits = [when, " and ".join(kinds) if kinds else "no bookings yet"]
+        if n_tasks:
+            bits.append(f"{n_tasks} task{'s' if n_tasks != 1 else ''}")
+        meta[t.id] = " · ".join(b for b in bits if b)
     return render(request, "trips.html", upcoming=upcoming, past=past[::-1][:10], unsorted=trips.unsorted(session),
-                  countdown=trips.countdown, when_label=trips.when_label, kind_labels=trips.KIND_LABELS)
+                  countdown=trips.countdown, when_label=trips.when_label, kind_labels=trips.KIND_LABELS, meta=meta)
 
 
 def _research_bg(session: Session, trip_id: int) -> None:
@@ -1150,44 +1177,46 @@ def strava_callback(request: Request, code: str = "", scope: str = "", state: st
                     user=Depends(require_user), session: Session = Depends(get_session)):
     if error or not code:
         flash(request, f"Strava wasn't connected ({error or 'no code'}).")
-        return back("/settings#strava")
+        return back("/strava")
     if not strava.state_ok(state):
         flash(request, "That Strava link expired. Try Connect again.")
-        return back("/settings#strava")
+        return back("/strava")
     try:
         strava.exchange_code(session, code, scope)
         summary = strava.refresh_summary(session)
     except Exception as e:  # show any failure on the page
         log.exception("Strava connect failed")
         flash(request, f"Strava: {e}")
-        return back("/settings#strava")
+        return back("/strava")
     flash(request, "Strava connected." + ("" if summary else " No runs in the last six weeks yet."))
-    return back("/settings#strava")
+    return back("/strava")
 
 
 @app.post("/strava/disconnect")
 def strava_disconnect(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
     strava.disconnect(session)
     flash(request, "Strava disconnected and its tokens deleted.")
-    return back("/settings#strava")
+    return back("/strava")
 
 
 @app.post("/strava/refresh")
 def strava_refresh(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
     flash(request, "Training summary refreshed." if strava.refresh_summary(session) else "No runs found.")
-    return back("/settings#strava")
+    return back("/strava")
 
 
 @app.post("/settings")
 async def save_settings(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
     form = await request.form()
-    settings_store.set(session, "profile", (form.get("profile") or "").strip())
+    if "profile" in form:  # the profile now lives on its own page; Settings no longer sends it
+        settings_store.set(session, "profile", (form.get("profile") or "").strip())
     guide_text = (form.get("style_guide") or "").strip()
     # Store blank when it matches the built-in rules, so future improvements to them still apply.
     settings_store.set(session, "style_guide",
                        "" if guide_text == style.DEFAULT_STYLE_GUIDE.strip() else guide_text)
     for key in ("owner_name", "newsletter_name"):
-        settings_store.set(session, key, (form.get(key) or "").strip() or settings_store.DEFAULTS[key])
+        if key in form:
+            settings_store.set(session, key, (form.get(key) or "").strip() or settings_store.DEFAULTS[key])
     settings_store.set(session, "models", {
         role: form.get(f"model_{role}") for role in settings_store.DEFAULTS["models"]
         if form.get(f"model_{role}") in MODEL_CHOICES

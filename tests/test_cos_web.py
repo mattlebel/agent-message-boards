@@ -1,0 +1,204 @@
+from datetime import datetime
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app import config, emailer, jobs, llm, settings_store
+from app.cos import cards, emails, links, replies
+from app.db import init_db, session_scope
+from app.main import app
+from app.models import Card, Instruction, Newsletter, Subject
+
+
+def _wipe(s):
+    for c in s.scalars(select(Card)):
+        s.delete(c)
+    for subj in s.scalars(select(Subject)):
+        s.delete(subj)
+    for r in s.scalars(select(Instruction)):
+        s.delete(r)
+    for n in s.scalars(select(Newsletter).where(Newsletter.kind.like("cos_%"))):
+        s.delete(n)
+
+
+def _seed(s):
+    u = cards.propose(s, key="inciardi:city-point", title="Inciardi's holiday shop is open at City Point, Brooklyn",
+                      kind="urgent", area="inciardi", body="Dec 1-20, daily 11am-7pm.", facts={"w": "1"},
+                      how={"why": "Matches your alert rule.", "sources": ["https://www.instagram.com/p/x"],
+                           "checks": ["Facts match the material", "! Not confirmed by the organizer"],
+                           "reasons": ["Already have them", "Not my thing"]})
+    d = cards.propose(s, key="races:chicago-lottery", title="Chicago 2027 lottery results expected Dec 8", kind="decision",
+                      area="races", facts={"d": "2026-12-08"},
+                      actions=[{"verb": "snooze", "label": "Remind me Dec 8", "arg": "2026-12-08"},
+                               {"verb": "mute", "label": "Not in the lottery"}, {"verb": "done", "label": "Done"}])
+    f = cards.propose(s, key="running:brooklyn-half", title="Brooklyn Half 2027: the drawing is Jan 13", kind="fyi",
+                      area="running", how={"sources": ["https://www.nyrr.org/x"]})
+    s.flush()
+    return u, d, f
+
+
+def test_desk_tabs_and_buttons():
+    init_db()
+    client = TestClient(app)
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        ids = (u.id, d.id, f.id)
+    page = client.get("/")
+    assert page.status_code == 200 and "Inciardi&#39;s holiday shop" in page.text and "Remind me Dec 8" in page.text
+    assert "How I got here" in page.text and "Not confirmed by the organizer" in page.text and "instagram.com" in page.text
+    worth = client.get("/?tab=worth")
+    assert "Brooklyn Half 2027" in worth.text and "Less like this" in worth.text
+
+    r = client.post(f"/cards/{ids[1]}/act", data={"verb": "snooze", "arg": "2026-12-08"}, headers={"referer": "/"})
+    assert r.status_code == 200 and "I&#39;ll remind you Tue Dec 8" in r.text and "Undo" in r.text
+    assert "Chicago 2027" in client.get("/?tab=snoozed").text
+
+    r = client.post(f"/cards/{ids[0]}/act", data={"verb": "mute", "arg": ""})
+    assert "Got it. Not for you." in r.text and "Already have them" in r.text  # card-specific reasons
+    token = links.make_token(ids[0], "mute", "")
+    client.post(f"/a/{token}/reason", data={"reason": "Already have them"})
+    with session_scope() as s:
+        rule = s.scalar(select(Instruction).where(Instruction.from_card_id == ids[0]))
+        assert rule is not None and "Already have them" in rule.text and rule.source == "learned"
+    assert "Inciardi" in client.get("/?tab=muted").text
+    with session_scope() as s:
+        _wipe(s)
+
+
+def test_email_button_page_needs_a_post():
+    init_db()
+    client = TestClient(app)
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        did = d.id
+    token = links.make_token(did, "done")
+    page = client.get(f"/a/{token}")
+    assert page.status_code == 200 and "document.getElementById(\"act\").submit()" in page.text
+    with session_scope() as s:
+        assert s.get(Card, did).status == "open"  # a mail scanner's GET changes nothing
+    done = client.post(f"/a/{token}")
+    assert "Done." in done.text and "Undo" in done.text
+    with session_scope() as s:
+        assert s.get(Card, did).status == "acted"
+    undone = client.post(f"/a/{token}/undo")
+    assert "back on your desk" in undone.text
+    assert "doesn" in client.get("/a/not-a-token").text
+    with session_scope() as s:
+        _wipe(s)
+
+
+def test_emails_render_and_send(monkeypatch):
+    init_db()
+    sent = []
+    monkeypatch.setattr(emailer, "send", lambda to, subject, html, text="", scheduled_at="", **kw: sent.append((subject, html, kw)) or "id")
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        assert emails.deliver_urgent(s) == 1 and u.sent_at is not None
+        subject, html, kw = sent[-1]
+        assert subject.startswith("Inciardi's holiday shop") and "/a/" in html and kw["reply_to"].startswith("ask@")
+        assert emails.deliver_urgent(s) == 0
+        nl = emails.evening(s)
+        assert nl.subject == "1 decision tonight" and d.sent_at is not None and "One thing needs you" in sent[-1][1]
+        assert emails.evening(s) is None  # nothing new: no email
+        settings_store.set(s, "strava_summary", "Training from Strava:\n- This week so far (Mon Nov 30-Thu Dec 3): 6.8 mi over 2 runs.\n"
+                                                "- Last week (Mon Nov 23-Sun Nov 29): 8.7 mi over 2 runs.\n- The 4 weeks before that averaged 13.1 mi/week.")
+        cards.apply_action(s, d, "done")
+        weekly = emails.weekly(s)
+        html = sent[-1][1]
+        assert weekly.subject == "Our weekly 1:1" and "Done this week" in html and "Chicago 2027" in html
+        assert "6.8 mi over 2 runs" in html and "/q/" in html and "worth knowing" in html
+        settings_store.set(s, "strava_summary", "")
+        _wipe(s)
+
+
+def test_weekly_answers():
+    init_db()
+    client = TestClient(app)
+    with session_scope() as s:
+        _wipe(s)
+        cards.propose(s, key="races:chicago-2027:lottery", title="Chicago lottery", kind="decision", area="races")
+    no = emails._Answer(label="No", effect="mute", instruction="Not entered in the Chicago 2027 lottery", area="races",
+                        mute_prefix="races:chicago-2027")
+    url = emails.answer_url("Are you entered in the Chicago 2027 lottery?", no)
+    token = url.rsplit("/q/", 1)[1]
+    assert "submit()" in client.get(f"/q/{token}").text
+    assert "Noted" in client.post(f"/q/{token}").text
+    with session_scope() as s:
+        assert s.scalar(select(Subject).where(Subject.key == "races:chicago-2027:lottery")).state == "muted"
+        assert s.scalar(select(Instruction).where(Instruction.text.like("Not entered%"))) is not None
+    link = emails._Answer(label="Add a trip", effect="link", link="/trips")
+    r = client.post("/q/" + emails.answer_url("Anything coming up?", link).rsplit("/q/", 1)[1], follow_redirects=False)
+    assert r.headers["location"] == "/trips"
+    with session_scope() as s:
+        _wipe(s)
+
+
+def test_live_mode_schedule(monkeypatch):
+    init_db()
+    calls = []
+    monkeypatch.setattr(jobs, "cycle", lambda s: calls.append("cycle") or "ok")
+    monkeypatch.setattr(jobs, "send_daily", lambda s, slot, at=None: calls.append(f"nl:{slot}") or "ok")
+    monkeypatch.setattr(jobs, "cos_evening", lambda s: calls.append("cos_evening") or "ok")
+    monkeypatch.setattr(jobs, "cos_weekly", lambda s: calls.append("cos_weekly") or "ok")
+    monkeypatch.setattr(jobs, "weekly", lambda s: calls.append("weekly") or "ok")
+    monkeypatch.setattr(jobs, "run_hot_quietly", lambda: None)
+    from app.models import JobRun
+
+    with session_scope() as s:
+        for r in s.scalars(select(JobRun)):
+            s.delete(r)
+        settings_store.set(s, "cos_mode", "live")
+    tz = config.TZ
+    jobs.tick(datetime(2026, 12, 6, 15, 5, tzinfo=tz))  # Sunday 3pm: the 1:1, not topic ideas
+    jobs.tick(datetime(2026, 12, 6, 19, 5, tzinfo=tz))  # 7pm: decisions email, not the newsletter
+    assert "cos_weekly" in calls and "cos_evening" in calls and "weekly" not in calls and "nl:pm" not in calls
+    with session_scope() as s:
+        settings_store.set(s, "cos_mode", "shadow")
+        for r in s.scalars(select(JobRun)):
+            s.delete(r)
+
+
+def test_reply_becomes_actions(monkeypatch):
+    init_db()
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        did = d.id
+
+        def fake_generate(**kw):
+            assert "Their reply" in kw["user"] and f"[{did}]" in kw["user"]
+            return SimpleNamespace(parsed=replies._Reading(
+                actions=[replies._Act(card_id=did, verb="snooze", arg="2026-12-28")],
+                instruction="Skip pop-ups outside Boston", area="inciardi"))
+
+        monkeypatch.setattr(llm, "generate", fake_generate)
+        row = SimpleNamespace(subject="Re: whatever", status="new", error="", items_created=0)
+        replies.handle(s, row, "Remind me after Christmas, and skip pop-ups outside Boston.\n\nOn Tue, Board wrote:\n> old")
+        assert s.get(Subject, d.subject_id).state == "snoozed"
+        assert s.scalar(select(Instruction).where(Instruction.text == "Skip pop-ups outside Boston")) is not None
+        assert row.status == "processed"
+        _wipe(s)
+
+
+def test_instructions_page():
+    init_db()
+    client = TestClient(app)
+    with session_scope() as s:
+        _wipe(s)
+    client.post("/instructions", data={"text": "Only flag hotel deals in places I'm going", "area": "travel"})
+    page = client.get("/instructions")
+    assert "Only flag hotel deals" in page.text and "Travel" in page.text and "Yours" in page.text
+    with session_scope() as s:
+        rid = s.scalar(select(Instruction.id))
+    client.post(f"/instructions/{rid}/toggle")
+    with session_scope() as s:
+        assert not s.get(Instruction, rid).active
+    client.post(f"/instructions/{rid}/delete")
+    with session_scope() as s:
+        assert s.get(Instruction, rid) is None
+    for path in ["/profile", "/strava", "/board", "/trips", "/settings", "/newsletters"]:
+        assert client.get(path).status_code == 200, path

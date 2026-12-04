@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Emails{% endblock %}
+{% block title %}Email log{% endblock %}
 {% block content %}
-<h2>Emails</h2>
+<div class="page-head"><h2>Email log</h2></div>
+<p class="lede-m">Everything the board has emailed you. Forwarded email that came in is in the <a href="/inbox">Inbox</a>.</p>
 <div class="btn-row">
   <form method="post" action="/jobs/newsletter"><input type="hidden" name="edition" value="pm">
     <button type="submit">Write &amp; send a newsletter now</button></form>

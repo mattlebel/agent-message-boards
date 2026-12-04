@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "macros.html" import cos_card %}
+{% block title %}Desk{% endblock %}
+{% block content %}
+<div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff{% if updated %} · updated {{ updated | et('%-I:%M %p') }}{% endif %}{% if cos_mode == 'shadow' %} · shadow mode: nothing is emailed yet{% endif %}</span></div>
+<nav class="tbs" aria-label="Desk">
+  <a href="/?tab=open" class="{% if tab == 'open' %}on{% endif %}">Open {{ desk_counts.open }}</a>
+  <a href="/?tab=worth" class="{% if tab == 'worth' %}on{% endif %}">Worth knowing {{ desk_counts.worth }}</a>
+  <a href="/?tab=snoozed" class="{% if tab == 'snoozed' %}on{% endif %}">Snoozed {{ desk_counts.snoozed }}</a>
+  <a href="/?tab=done" class="{% if tab == 'done' %}on{% endif %}">Done</a>
+  <a href="/?tab=muted" class="{% if tab == 'muted' %}on{% endif %}">Muted</a>
+</nav>
+
+{% if tab == 'open' %}
+  {% if not urgent and not decisions %}<p class="empty">Nothing needs you right now.{% if desk_counts.worth %} <a href="/?tab=worth">{{ desk_counts.worth }} things worth knowing</a> are waiting.{% endif %}</p>{% endif %}
+  {% if urgent %}<div class="gh">Urgent</div>{% for c in urgent %}{{ cos_card(c, subjects[c.subject_id], area_label(subjects[c.subject_id].area), 'Urgent', c.created_at | et('%a %-I:%M %p')) }}{% endfor %}{% endif %}
+  {% if decisions %}<div class="gh">Decisions</div>{% for c in decisions %}{{ cos_card(c, subjects[c.subject_id], area_label(subjects[c.subject_id].area), 'Decision') }}{% endfor %}{% endif %}
+
+{% elif tab == 'worth' %}
+  {% if not fyis %}<p class="empty">Nothing here this week.</p>{% endif %}
+  <div>
+  {% for c in fyis %}
+    {% set s = subjects[c.subject_id] %}
+    <div class="wk">
+      <span><a class="t" href="#" onclick="return false">{{ c.title }}</a><small>{{ area_label(s.area) or 'Other' }}{% if c.how and c.how.sources %} · {{ c.how.sources[0] | host }}{% endif %}{% if c.body %} · {{ c.body | truncate(140) }}{% endif %}</small></span>
+      <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="less"><button type="submit">Less like this</button></form>
+    </div>
+  {% endfor %}
+  </div>
+
+{% else %}
+  {% if not rows %}<p class="empty">Nothing here.</p>{% endif %}
+  {% for c in rows %}
+    {% set s = subjects[c.subject_id] %}
+    {% if tab == 'snoozed' %}<div class="gh">Back {{ s.snooze_until | et('%a %b %-d') }}</div>{% endif %}
+    {{ cos_card(c, s, area_label(s.area), {'urgent': 'Urgent', 'decision': 'Decision', 'fyi': 'Worth knowing'}[c.kind], c.acted_at | et('%b %-d') if c.acted_at else '') }}
+    {% if tab == 'muted' %}<form method="post" action="/cards/{{ c.id }}/act" style="margin:-4px 0 14px"><input type="hidden" name="verb" value="unmute"><button class="linkbtn" type="submit">Unmute this subject</button></form>{% endif %}
+  {% endfor %}
+{% endif %}
+{% endblock %}

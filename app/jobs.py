@@ -30,6 +30,10 @@ def alerts_for_pending(session: Session) -> int:
 
     sent = 0
     for item, decision in triage.check_urgent(session, triage.pending_urgent(session)):
+        if _live(session):  # the Chief of Staff sends its own urgent card instead of the old alert
+            _cos(session, "urgent_from_alert", item, decision)
+            sent += 1
+            continue
         thread = session.scalar(select(Thread).where(Thread.item_id == item.id).limit(1))
         if thread is None:
             try:
@@ -49,6 +53,10 @@ def alerts_after_manual_fetch() -> None:
         if got:
             with session_scope() as s:
                 alerts_for_pending(s)
+
+
+def _live(session: Session) -> bool:
+    return settings_store.get(session, "cos_mode") == "live"
 
 
 def _cos(session: Session, fn: str, *args):
@@ -99,17 +107,34 @@ def cycle(session: Session) -> str:
     travel.backfill_new_regions(session)  # regions whose archive search hasn't worked yet
     trips.research_due_trips(session)  # ideas and events for upcoming trips
     races.research_due_races(session)  # registration windows, draws, cutoffs
-    race_alerts = races.send_alerts(session)
-    n = int(settings_store.get(session, "threads_per_cycle"))
-    picked = triage.pick_for_discussion(session, n)
-    threads = discussion.discuss(session, picked)
-    revisited = discussion.revisit(session)
+    live = _live(session)
+    race_alerts = 0 if live else races.send_alerts(session)  # live: race dates become Chief of Staff cards
+    picked, threads, revisited = [], [], 0
+    if not live:  # the old board: retired once the Chief of Staff is live
+        n = int(settings_store.get(session, "threads_per_cycle"))
+        picked = triage.pick_for_discussion(session, n)
+        threads = discussion.discuss(session, picked)
+        revisited = discussion.revisit(session)
     cos = _cos(session, "cycle") or ""
     return (
         f"{len(new)} new items, {alerts} alerts, {scored} scored, {filtered} card offers filtered, "
         f"{len(picked)} picked, {race_alerts} race alerts, "
         f"{len(threads)} threads, {revisited} revisits{'; ' + cos if cos else ''}, spent today ${llm.spent_today():.2f}"
     )
+
+
+def cos_evening(session: Session) -> str:
+    from app.cos import emails as cos_emails
+
+    nl = cos_emails.evening(session)
+    return f"evening decisions: {nl.subject}" if nl else "no decisions tonight; nothing sent"
+
+
+def cos_weekly(session: Session) -> str:
+    from app.cos import emails as cos_emails
+
+    nl = cos_emails.weekly(session)
+    return f"weekly 1:1 sent ({nl.id})"
 
 
 def send_daily(session: Session, edition: str, deliver_at: datetime | None = None) -> str:
@@ -204,7 +229,8 @@ def tick(now: datetime | None = None) -> None:
                 log.info("paused")
                 return
             sched = settings_store.get(s, "schedule")
-            editions = [e for e in ("am", "pm") if e in (settings_store.get(s, "editions") or [])]
+            live = settings_store.get(s, "cos_mode") == "live"
+            editions = [] if live else [e for e in ("am", "pm") if e in (settings_store.get(s, "editions") or [])]
         day = now.strftime("%Y-%m-%d")
 
         for slot in ("am", "pm"):
@@ -218,9 +244,17 @@ def tick(now: datetime | None = None) -> None:
             if deliver - timedelta(minutes=20) <= now < deliver + timedelta(hours=3):
                 run_job("newsletter", send_daily, slot, deliver, key=f"newsletter:{day}:{slot}")
 
+        if live:
+            evening_at = _at(now, sched["newsletter_pm"])
+            if evening_at <= now < evening_at + timedelta(hours=3):
+                run_job("cos_evening", cos_evening, key=f"cos-evening:{day}")
+
         weekly_at = _at(now, sched["weekly_time"])
         if now.weekday() == int(sched["weekly_weekday"]) and weekly_at <= now < weekly_at + timedelta(hours=6):
-            run_job("weekly", weekly, key=f"weekly:{now:%G-W%V}")
+            if live:
+                run_job("cos_weekly", cos_weekly, key=f"cos-weekly:{now:%G-W%V}")
+            else:
+                run_job("weekly", weekly, key=f"weekly:{now:%G-W%V}")
 
         run_hot_quietly()
 
@@ -231,6 +265,10 @@ def run_hot_quietly() -> None:
         with session_scope() as s:
             new = ingest.run_ingest(s, hot_only=True)
             alerts = alerts_for_pending(s)
+            if _live(s):
+                from app.cos import emails as cos_emails
+
+                cos_emails.deliver_urgent(s)
         detail, status = f"{len(new)} new items, {alerts} alerts", "ok"
         if not new and not alerts:
             return

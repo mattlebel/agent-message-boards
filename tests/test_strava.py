@@ -55,7 +55,7 @@ def test_connect_flow(monkeypatch):
     with session_scope() as s:
         assert strava.connected(s)
         assert "Training from Strava" in wallet.profile_text(s)
-    assert "Test Runner" in client.get("/settings").text
+    assert "Test Runner" in client.get("/strava").text
     client.post("/strava/disconnect")
     with session_scope() as s:
         assert not strava.connected(s) and settings_store.get(s, "strava_summary") == ""

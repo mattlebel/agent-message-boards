@@ -15,7 +15,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, llm, style
+from app import config, llm, settings_store, style
 from app.db import utcnow
 from app.models import Trip, TripItem
 
@@ -459,7 +459,8 @@ def run_task(session: Session, task_id: int) -> None:
     from app.jobs import _cos
 
     _cos(session, "task_card", task, trip)
-    discussion.respond_to_owner(session, thread.id)
+    if settings_store.get(session, "cos_mode") != "live":
+        discussion.respond_to_owner(session, thread.id)
 
 
 def tasks_for(session: Session, trip: Trip) -> list:

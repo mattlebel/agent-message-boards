@@ -181,6 +181,10 @@ def handle(session: Session, row: InboundEmail, text: str, command: str) -> None
         ids = handle_read(session, row, text)
         for rid in ids:
             reading.process(session, rid)
+    elif command == "ask" and settings_store.get(session, "cos_mode") == "live":
+        from app.cos import replies
+
+        replies.handle(session, row, text)
     elif command == "ask":
         thread_id = handle_ask(session, row, text)
         if thread_id:

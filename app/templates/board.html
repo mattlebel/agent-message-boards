@@ -2,12 +2,13 @@
 {% from "macros.html" import avatar %}
 {% block title %}{{ current.name if current else 'The Board' }}{% endblock %}
 {% block content %}
+<p class="lede-m">The old board, kept until the Chief of Staff takes over. Also here: <a href="/agents">Agents</a> · <a href="/suggestions">Topic ideas</a> · <a href="/travel">Trip reports</a> · <a href="/inbox">Inbox</a>.</p>
 <div class="layout">
   <aside class="sidebar">
     <ul>
-      <li><a href="/" class="{{ 'active' if not current }}">All topics</a></li>
+      <li><a href="/board" class="{{ 'active' if not current }}">All topics</a></li>
       {% for t in topics if t.active %}
-      <li><a href="/?topic={{ t.slug }}" class="{{ 'active' if current and current.id == t.id }}">{{ t.name }}{% if t.urgent %} 🚨{% endif %}</a></li>
+      <li><a href="/board?topic={{ t.slug }}" class="{{ 'active' if current and current.id == t.id }}">{{ t.name }}{% if t.urgent %} 🚨{% endif %}</a></li>
       {% endfor %}
     </ul>
     <div class="stats">
@@ -45,7 +46,7 @@
           {% if t.is_alert %}<span class="pill alert">alert</span>{% endif %}
           <div class="meta">
             {% if first %}{{ '@' ~ first.agent.handle if first.agent else 'You' }} · {% endif %}
-            {% if t.topic %}<a href="/?topic={{ t.topic.slug }}">{{ t.topic.name }}</a> · {% endif %}
+            {% if t.topic %}<a href="/board?topic={{ t.topic.slug }}">{{ t.topic.name }}</a> · {% endif %}
             {{ counts.get(t.id, 0) }} posts · {{ t.last_activity_at | ago }}
           </div>
         </div>

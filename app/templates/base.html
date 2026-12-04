@@ -2,47 +2,55 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}The Board{% endblock %}</title>
   {% if readonly %}<meta name="robots" content="noindex, nofollow">{% endif %}
   <meta name="referrer" content="no-referrer">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
   <link rel="stylesheet" href="/static/pico.min.css">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/memo.css">
 </head>
 <body>
-  <header class="container topbar">
-    <nav>
-      <ul><li><a href="/" class="brand">📋 The Board</a></li></ul>
-      {% if user %}
-      <ul class="navlinks">
-        <li><a href="/" {% if nav == 'board' %}aria-current="page"{% endif %}>Board</a></li>
-        <li><a href="/reading" {% if nav == 'reading' %}aria-current="page"{% endif %}>Reading</a></li>
-        <li><a href="/races" {% if nav == 'races' %}aria-current="page"{% endif %}>Races</a></li>
-        <li><a href="/trips" {% if nav == 'trips' %}aria-current="page"{% endif %}>Trips</a></li>
-        <li><a href="/wallet" {% if nav == 'wallet' %}aria-current="page"{% endif %}>Wallet</a></li>
-        <li><a href="/topics" {% if nav in ('topics', 'topic') %}aria-current="page"{% endif %}>Topics</a></li>
-        <li><a href="/agents" {% if nav in ('agents', 'agent') %}aria-current="page"{% endif %}>Agents</a></li>
-        <li><a href="/newsletters" {% if nav in ('newsletters', 'newsletter') %}aria-current="page"{% endif %}>Emails</a></li>
-        <li><a href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}>Settings</a></li>
-        <li>
-          <details class="dropdown more-menu">
-            <summary {% if nav in ('suggestions', 'inbox', 'youtube', 'travel') %}aria-current="page"{% endif %}>More</summary>
-            <ul dir="rtl">
-              <li><a href="/travel" {% if nav == 'travel' %}aria-current="page"{% endif %}>Trip reports</a></li>
-              <li><a href="/suggestions" {% if nav == 'suggestions' %}aria-current="page"{% endif %}>Ideas</a></li>
-              <li><a href="/inbox" {% if nav == 'inbox' %}aria-current="page"{% endif %}>Inbox</a></li>
-              <li><a href="/youtube" {% if nav == 'youtube' %}aria-current="page"{% endif %}>YouTube</a></li>
-            </ul>
-          </details>
-        </li>
-      </ul>
-      {% endif %}
+{% if user and not readonly %}
+  {% set open_count = desk_counts.open if desk_counts is defined and desk_counts else none %}
+  <div class="topbar-m">
+    <button type="button" id="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+    <b>The Board</b>
+    <span style="width:38px"></span>
+  </div>
+  <div class="shell">
+    <nav class="side" aria-label="Main">
+      <a class="brand" href="/">The Board</a>
+      <a class="item {% if nav == 'desk' %}on{% endif %}" href="/">Desk {% if open_count %}<small>{{ open_count }}</small>{% endif %}</a>
+      <span class="grp">Context</span>
+      <a class="item {% if nav in ('trips', 'trip') %}on{% endif %}" href="/trips">Trips</a>
+      <a class="item {% if nav == 'races' %}on{% endif %}" href="/races">Races</a>
+      <a class="item {% if nav == 'wallet' %}on{% endif %}" href="/wallet">Wallet</a>
+      <a class="item {% if nav == 'reading' %}on{% endif %}" href="/reading">Reading list</a>
+      <a class="item {% if nav in ('topics', 'topic') %}on{% endif %}" href="/topics">Topics &amp; sources</a>
+      <a class="item {% if nav == 'youtube' %}on{% endif %}" href="/youtube">YouTube</a>
+      <a class="item {% if nav == 'profile' %}on{% endif %}" href="/profile">Profile</a>
+      <a class="item {% if nav == 'instructions' %}on{% endif %}" href="/instructions">Instructions</a>
+      <a class="item {% if nav == 'strava' %}on{% endif %}" href="/strava">Strava</a>
+      <span class="grp">System</span>
+      <a class="item {% if nav == 'settings' %}on{% endif %}" href="/settings">Settings</a>
+      <a class="item {% if nav in ('newsletters', 'newsletter', 'inbox') %}on{% endif %}" href="/newsletters">Email log</a>
+      {% if cos_mode != 'live' %}<a class="item {% if nav in ('board', 'thread', 'agents', 'agent', 'suggestions', 'travel') %}on{% endif %}" href="/board">Old board</a>{% endif %}
+      <div class="foot"><a href="/logout">Sign out</a></div>
     </nav>
-  </header>
-  <main class="container">
-    {% if flash %}<article class="flash">{{ flash }}</article>{% endif %}
-    {% block content %}{% endblock %}
+    <main class="content">
+      {% if flash %}<div class="flash-m" role="status"><span>{{ flash }}</span>{% if undo_card %}<form method="post" action="/cards/{{ undo_card }}/act"><input type="hidden" name="verb" value="undo"><button class="linkbtn" type="submit">Undo</button></form>{% endif %}</div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+{% else %}
+  <main class="container" style="padding-top:24px">
+    {% if flash %}<div class="flash-m">{{ flash }}</div>{% endif %}
+    {% block content_public %}{{ self.content() }}{% endblock %}
   </main>
+{% endif %}
   <script src="/static/app.js"></script>
   {% block scripts %}{% endblock %}
 </body>

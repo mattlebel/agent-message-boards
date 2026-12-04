@@ -9,3 +9,35 @@
 {% elif src.last_ok_at %}<span class="pill ok">ok</span>
 {% else %}<span class="pill">not run yet</span>{% endif %}
 {%- endmacro %}
+
+{% macro cos_card(c, subj, area_label, kind_label, when='') -%}
+<div class="dc" id="card-{{ c.id }}">
+  <span class="kick {% if c.kind == 'urgent' %}urg{% endif %}">{{ kind_label }}{% if area_label %} · {{ area_label }}{% endif %}{% if when %} · {{ when }}{% endif %}</span>
+  <span class="ttl">{{ c.title }}</span>
+  {% if c.image %}<img class="cardimg" src="{{ c.image }}" alt="" loading="lazy">{% endif %}
+  {% if c.body %}<span class="txt">{{ c.body }}</span>{% endif %}
+  {% if c.case_for or c.case_against %}<div class="cases">{% if c.case_for %}<div><b>The case for:</b> {{ c.case_for }}</div>{% endif %}{% if c.case_against %}<div><b>The case against:</b> {{ c.case_against }}</div>{% endif %}</div>{% endif %}
+  {% if c.recommendation %}<span class="take"><b>My take:</b> {{ c.recommendation }}</span>{% endif %}
+  <div class="meta">
+    {% if c.status == 'open' %}
+    <div class="brow">
+      {% for a in c.actions %}
+      <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>
+      {% endfor %}
+    </div>
+    {% elif c.status == 'acted' %}
+    <form method="post" action="/cards/{{ c.id }}/act" class="brow"><input type="hidden" name="verb" value="undo"><span class="muted" style="font-size:.85rem">{{ c.action_taken | action_word }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span><button class="linkbtn" type="submit">Undo</button></form>
+    {% endif %}
+  </div>
+  {% set how = c.how or {} %}
+  {% if how.why or how.facts or how.sources or how.checks %}
+  <details class="how">
+    <summary>How I got here</summary>
+    {% if how.why %}<h5>Why you're seeing this</h5><p style="margin:0">{{ how.why }}</p>{% endif %}
+    {% if how.facts %}<h5>Facts I used</h5><ul>{% for f in how.facts %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+    {% if how.sources %}<h5>Sources</h5>{% for s in how.sources %}<a href="{{ s }}" target="_blank" rel="noopener">{{ s | host }}</a>{% endfor %}{% endif %}
+    {% if how.checks %}<h5>Checks</h5><p style="margin:0">{% for k in how.checks %}{% if k.startswith('!') %}<span class="warn">!</span> {{ k[1:] | trim }}{% else %}<span class="ok">✓</span> {{ k }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  </details>
+  {% endif %}
+</div>
+{%- endmacro %}

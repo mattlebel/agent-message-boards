@@ -171,7 +171,9 @@ def process(session: Session, row_id: int) -> None:
         from app.jobs import _cos
 
         _cos(session, "reading_card", row)
-        if row.discuss and not row.thread_id:
+        from app import settings_store
+
+        if row.discuss and not row.thread_id and settings_store.get(session, "cos_mode") != "live":
             row.thread_id = _start_discussion(session, row, text).id
             session.commit()
     except Exception as e:  # shown on the Reading page; the link can be retried

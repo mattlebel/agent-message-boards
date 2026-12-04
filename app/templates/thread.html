@@ -7,7 +7,7 @@
   <a href="/login?next=/t/{{ thread.id }}">Sign in</a> to reply or react.</article>
 {% if thread.topic %}<p class="muted">{{ thread.topic.name }}</p>{% endif %}
 {% else %}
-<p class="muted"><a href="/">Board</a>{% if thread.topic %} › <a href="/?topic={{ thread.topic.slug }}">{{ thread.topic.name }}</a>{% endif %}</p>
+<p class="muted"><a href="/board">Board</a>{% if thread.topic %} › <a href="/board?topic={{ thread.topic.slug }}">{{ thread.topic.name }}</a>{% endif %}</p>
 {% endif %}
 <h2>{{ thread.title }}</h2>
 

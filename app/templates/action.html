@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ card.title if card else 'The Board' }}</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,600&display=swap">
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/memo.css">
+</head>
+<body>
+<main class="action-page">
+  <div class="box">
+    {% if state == 'invalid' %}
+      <p class="big">That link doesn't work anymore.</p>
+      <p class="muted">Button links last 30 days. Everything is still on your Desk.</p>
+      <a class="lk" href="/">Open the Desk</a>
+    {% elif state == 'pending' %}
+      <span class="kick">{{ card.title }}</span>
+      <form method="post" action="{{ post_to or ('/a/' ~ token) }}" id="act">
+        <p class="big">{{ label }}…</p>
+        <noscript><button class="b pri full" type="submit">Confirm: {{ label }}</button></noscript>
+      </form>
+      <script>document.getElementById("act").submit();</script>
+    {% else %}
+      <span class="kick">{{ card.title }}</span>
+      <p class="big">{{ message }}</p>
+      {% if can_undo %}<form method="post" action="/a/{{ token }}/undo"><button class="linkbtn" type="submit">Undo</button></form>{% endif %}
+      {% if ask_reason %}
+        <span class="kick" style="margin-top:14px">Why? Optional, it helps me learn</span>
+        <form method="post" action="/a/{{ token }}/reason" class="chips">
+          {% for r in reasons %}<button type="submit" name="reason" value="{{ r }}">{{ r }}</button>{% endfor %}
+        </form>
+        <details><summary class="lk" style="list-style:none;cursor:pointer">Other…</summary>
+          <form method="post" action="/a/{{ token }}/reason" style="margin-top:8px;display:grid;gap:8px">
+            <input name="reason" maxlength="200" placeholder="In a few words" required>
+            <button class="b pri" type="submit">Send</button>
+          </form>
+        </details>
+      {% endif %}
+      {% if thanks %}<p class="muted">{{ thanks }}</p>{% endif %}
+      <a class="lk" style="margin-top:18px" href="/">Open the Desk</a>
+    {% endif %}
+  </div>
+</main>
+</body>
+</html>

@@ -110,6 +110,9 @@ class _Proposal(llm.Lenient):
     facts: dict = Field(default_factory=dict)
     sources: list[str] = Field(default_factory=list)
     why: str = Field(default="", description="One line: why this matters to this owner in particular")
+    done_label: str = Field(default="", description="Label for the main button, e.g. 'Added it', 'Got it', 'Registered'")
+    mute_label: str = Field(default="", description="Label for the not-for-me button, e.g. 'Not in the lottery'")
+    reasons: list[str] = Field(default_factory=list, description="2-3 short reasons the owner might say no, e.g. 'No Marriott stays coming'")
 
 
 class _Proposals(llm.Lenient):
@@ -159,10 +162,16 @@ def _day(value: str, hour: int = 23) -> datetime | None:
 
 def _actions(kind: str, p: _Proposal) -> list[dict]:
     acts = [dict(a) for a in cards.DEFAULT_ACTIONS[kind]]
+    for a in acts:
+        if a["verb"] == "done" and p.done_label.strip():
+            a["label"] = p.done_label.strip()[:40]
+        if a["verb"] == "mute" and p.mute_label.strip():
+            a["label"] = p.mute_label.strip()[:40]
     remind = _day(p.remind_on, hour=9)
     if kind == "decision" and remind and remind.date() > _today().date():
         acts = [a for a in acts if a["verb"] != "snooze"]
-        acts.insert(1, {"verb": "snooze", "label": f"Remind me {remind:%b %-d}", "arg": remind.strftime("%Y-%m-%d")})
+        # A dated reminder is the natural first move for "results come out on the 8th" cards.
+        acts.insert(0, {"verb": "snooze", "label": f"Remind me {remind:%b %-d}", "arg": remind.strftime("%Y-%m-%d")})
     return acts
 
 
@@ -195,6 +204,9 @@ def check(session: Session, proposals: list[_Proposal], material: str) -> list[t
             log.info("card dropped by check: %s (%s)", p.title, v.problem)
             continue
         notes = ["Facts match the material", "Fits your instructions"]
+        if any(w in (p.body + " " + " ".join(map(str, (p.facts or {}).values()))).lower()
+               for w in ("expected", "reported", "not confirmed", "unconfirmed")):
+            notes.append("! Not confirmed by the organizer")
         if v is not None and (v.title or v.body or v.recommendation):
             p.title, p.body = v.title or p.title, v.body or p.body
             p.recommendation = v.recommendation or p.recommendation
@@ -217,7 +229,8 @@ def item_cards(session: Session) -> list[Card]:
                 "share one card; list all their ids). Leave out items that deserve nothing. JSON: "
                 '{"cards": [{"item_ids": [1], "verdict": "decision|fyi", "area": "...", "subject": "...", "title": "...", '
                 '"body": "...", "recommendation": "", "case_for": "", "case_against": "", "expires": "", "remind_on": "", '
-                '"facts": {"key": "value"}, "sources": ["url"], "why": "..."}]}')
+                '"facts": {"key": "value"}, "sources": ["url"], "why": "...", "done_label": "", "mute_label": "", '
+                '"reasons": ["..."]}]}')
         try:
             res = llm.generate(purpose="cos_leader", role="leader", system=system_prompt(session), user=user,
                                max_tokens=6000, effort="medium", schema=_Proposals, critical=False,
@@ -240,7 +253,7 @@ def item_cards(session: Session) -> list[Card]:
                 how={"why": p.why, "facts": [f"{k}: {v}" for k, v in (p.facts or {}).items()],
                      "sources": list(dict.fromkeys([s for s in p.sources if str(s).startswith("http")]
                                                    + [by_id[i].url for i in ids if by_id[i].url]))[:6],
-                     "checks": notes},
+                     "checks": notes, "reasons": [r.strip()[:40] for r in p.reasons if r.strip()][:3]},
                 evidence=ids, image=images.for_item(first) if first else "", expires_at=_day(p.expires),
             )
             if card is not None:
@@ -255,6 +268,15 @@ def item_cards(session: Session) -> list[Card]:
 
 
 def urgent_from_alert(session: Session, item: Item, decision) -> Card | None:
+    card = _urgent_from_alert(session, item, decision)
+    if card is not None and mode(session) == "live":
+        from app.cos import emails
+
+        emails.urgent(session, card)
+    return card
+
+
+def _urgent_from_alert(session: Session, item: Item, decision) -> Card | None:
     """A drop the alert check confirmed becomes an urgent card."""
     topic = session.get(Topic, item.topic_id)
     where = (decision.where or "").strip()
@@ -364,6 +386,39 @@ def reading_card(session: Session, row) -> Card | None:
     return card
 
 
+class _More(llm.Lenient):
+    title: str = ""
+    body: str = ""
+    facts: dict = Field(default_factory=dict)
+    sources: list[str] = Field(default_factory=list)
+
+
+def tell_me_more(session: Session, card_id: int) -> Card | None:
+    """"Tell me more": research the card with web search and bring back a fuller card on the same subject."""
+    card = session.get(Card, card_id)
+    if card is None:
+        return None
+    subj = session.get(Subject, card.subject_id)
+    res = llm.generate(
+        purpose="cos_more", role="leader", system=system_prompt(session),
+        user=(f"The owner tapped 'Tell me more' on this card:\n{card.title}\n{card.body}\nSources: {(card.how or {}).get('sources')}\n\n"
+              "Use web search to find what they'd want to know next: the specifics, the dates, what it means for them. "
+              'Return JSON: {"title": "...", "body": "3-5 plain sentences", "facts": {"k": "v"}, "sources": ["url"]}'),
+        max_tokens=3000, effort="medium", schema=_More, web_search=True, max_searches=5, critical=True,
+        fake=lambda: _More(title=f"More on: {card.title}", body="(fake) More detail.", facts={"more": "1"}),
+    )
+    more = res.parsed
+    new = cards.propose(
+        session, key=subj.key, title=(more.title or card.title)[:300], kind="decision" if card.kind != "fyi" else "fyi",
+        body=more.body, area=subj.area, facts={**(subj.facts or {}), **{str(k): str(v) for k, v in more.facts.items()},
+                                               "more": str(card.id)},
+        how={"why": "You asked me to look into it.", "facts": [f"{k}: {v}" for k, v in more.facts.items()],
+             "sources": [x for x in more.sources if str(x).startswith("http")][:6], "checks": ["Researched with web search"]},
+        evidence=card.evidence, image=card.image)
+    session.commit()
+    return new
+
+
 # --- the cycle step ---------------------------------------------------------------------------------------
 
 
@@ -373,6 +428,10 @@ def cycle(session: Session) -> str:
     expired = cards.expire_old(session)
     session.commit()
     made = race_cards(session) + trip_cards(session) + item_cards(session)
+    if mode(session) == "live":
+        from app.cos import emails
+
+        emails.deliver_urgent(session)
     counts = {k: sum(1 for c in made if c.kind == k) for k in cards.KINDS}
     return (f"chief of staff ({mode(session)}): {counts['urgent']} urgent, {counts['decision']} decisions, "
             f"{counts['fyi']} FYI, {len(woken)} reminders, {expired} expired")

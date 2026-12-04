@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Strava{% endblock %}
+{% block content %}
+<div class="page-head"><h2>Strava</h2></div>
+{% if not strava.configured %}
+<p class="lede-m">Not set up. Create an API application at strava.com/settings/api with the Authorization Callback Domain set to this site's host, then add STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET on Render.</p>
+{% elif not strava.connected %}
+<p class="lede-m">Connect read-only access to your activities. Each cycle, your recent weeks (calendar weeks, Monday to Sunday) become a short training summary your Chief of Staff reads with your profile.</p>
+<a class="b pri" href="/strava/connect">Connect Strava</a>
+{% else %}
+<p class="lede-m">Connected{% if strava.athlete %} as {{ strava.athlete }}{% endif %}. Refreshed each cycle. Your Chief of Staff reads this summary, and the weekly 1:1 includes your running weeks.</p>
+{% if strava.summary %}<pre style="white-space: pre-wrap; font-size: .9rem; background: var(--m-canvas); border: 1px solid var(--m-line); border-radius: 6px; padding: 14px;">{{ strava.summary }}</pre>{% endif %}
+<div class="brow">
+  <form method="post" action="/strava/refresh"><button class="b" type="submit">Refresh now</button></form>
+  <form method="post" action="/strava/disconnect"><button class="b" type="submit">Disconnect</button></form>
+</div>
+{% endif %}
+{% endblock %}

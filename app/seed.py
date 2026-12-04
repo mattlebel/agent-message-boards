@@ -393,6 +393,28 @@ def _drop_empty_searches(session: Session) -> str:
             f"paused: {', '.join(paused) or 'none'}")
 
 
+STARTING_INSTRUCTIONS = [
+    ("inciardi", "Never suggest traveling to a machine or pop-up. Say where it is and stop."),
+    ("inciardi", "No eBay listings, resale prices or miniprint.io lookups."),
+    ("races", "One reminder per deadline, plus any snooze I set."),
+    ("wallet", "Skip business card offers and anything that breaks Chase 5/24 or the one-Sapphire rule."),
+    ("trips", "Only mention trips I've planned. Never plan a trip unless I ask."),
+    ("running", "\"This week\" and \"last week\" mean calendar weeks, Monday to Sunday."),
+    ("other", "Board members and you are virtual: never offer real-world errands or invent people."),
+]
+
+
+def _starting_instructions(session: Session) -> str:
+    """The Chief of Staff starts out knowing the feedback already given to the board."""
+    from app.models import Instruction
+
+    if session.scalar(select(Instruction.id).limit(1)):
+        return "instructions already exist"
+    for area, text in STARTING_INSTRUCTIONS:
+        session.add(Instruction(text=text, area=area, source="manual"))
+    return f"added {len(STARTING_INSTRUCTIONS)} instructions"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -407,6 +429,7 @@ MIGRATIONS = [
     ("2026-11-21-drop-listings-and-miniprint", _drop_listings_and_miniprint),
     ("2026-11-21-instagram-every-30", _instagram_every_30),
     ("2026-12-01-drop-empty-searches", _drop_empty_searches),
+    ("2026-12-04-starting-instructions", _starting_instructions),
 ]
 
 

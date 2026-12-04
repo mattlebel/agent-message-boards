@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Profile{% endblock %}
+{% block content %}
+<div class="page-head"><h2>Profile</h2></div>
+<p class="lede-m">Who you are and what you care about. Your Chief of Staff reads this for every decision, along with your trips, wallet, races, Strava and instructions.</p>
+<form method="post" action="/profile">
+  <label for="owner-name">Your name</label>
+  <input id="owner-name" name="owner_name" value="{{ owner_name }}">
+  <label for="profile-text">About you</label>
+  <textarea id="profile-text" name="profile" rows="16">{{ profile }}</textarea>
+  <button class="b pri" type="submit">Save</button>
+</form>
+{% endblock %}

@@ -51,7 +51,7 @@ def test_done_mute_snooze_and_undo():
         assert s.get(Subject, changed.subject_id).state == "open" and changed.status == "open"
 
         msg = cards.apply_action(s, changed, "snooze", "friday", now=NOW)
-        assert msg == "Okay. Quiet until Fri Dec 11."
+        assert msg == "Okay. I'll remind you Fri Dec 11."
         assert cards.propose(s, key=key, title="x", kind="urgent", facts={"prints": 11}, now=NOW) is None
         assert cards.wake_snoozed(s, now=NOW + timedelta(days=3)) == []
         woken = cards.wake_snoozed(s, now=NOW + timedelta(days=8))

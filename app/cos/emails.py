@@ -1,0 +1,331 @@
+"""Chief of Staff emails: urgent card (right away), evening decisions (7pm, only when there are any) and the
+Sunday weekly 1:1. Inline-styled tables in the approved Memo look so they render in Gmail and Apple Mail.
+
+Every email's Reply-To is ask@, so a reply goes back to the Chief of Staff (see replies.py).
+"""
+
+from __future__ import annotations
+
+import html as h
+import re
+from datetime import datetime, timedelta
+
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import config, emailer, llm, settings_store
+from app.cos import cards, links
+from app.db import utcnow
+from app.models import Card, Newsletter, Subject
+
+INK, MUTED, LINE, CANVAS, ACCENT, URGENT = "#15171a", "#5f646d", "#e2e2de", "#f4f4f2", "#0f5c4a", "#a4271b"
+SERIF = "Newsreader, Georgia, 'Times New Roman', serif"
+SANS = "Inter, -apple-system, 'Segoe UI', Arial, sans-serif"
+
+
+def _esc(s: str) -> str:
+    return h.escape(s or "")
+
+
+def _kick(text: str, urgent: bool = False) -> str:
+    return (f'<div style="font:600 11px/1.3 {SANS};letter-spacing:.09em;text-transform:uppercase;'
+            f'color:{URGENT if urgent else MUTED};margin:0 0 8px">{_esc(text)}</div>')
+
+
+def _title(text: str, size: int = 23) -> str:
+    return f'<div style="font:600 {size}px/1.25 {SERIF};color:{INK};margin:0 0 10px">{_esc(text)}</div>'
+
+
+def _p(text: str, size: int = 15, color: str = INK) -> str:
+    body = _esc(text).replace("\n", "<br>")
+    return f'<div style="font:400 {size}px/1.5 {SANS};color:{color};margin:0 0 12px">{body}</div>'
+
+
+def _button(label: str, url: str, primary: bool, full: bool) -> str:
+    bg, fg, border = (ACCENT, "#ffffff", ACCENT) if primary else ("#ffffff", INK, LINE)
+    pad = "12px 14px" if full else "8px 13px"
+    disp = "block" if full else "inline-block"
+    margin = "0 0 8px" if full else "0 8px 8px 0"
+    return (f'<a href="{_esc(url)}" style="display:{disp};margin:{margin};padding:{pad};background:{bg};color:{fg};'
+            f'border:1px solid {border};border-radius:4px;font:600 {15 if full else 14}px/1.2 {SANS};text-decoration:none;'
+            f'text-align:center">{_esc(label)}</a>')
+
+
+def _buttons(card: Card, full: bool) -> str:
+    return "".join(_button(a.get("label", ""), links.action_url(card.id, a.get("verb", "done"), a.get("arg") or ""),
+                           i == 0, full) for i, a in enumerate(card.actions or []))
+
+
+def _desk_link(card: Card | None = None, label: str = "Open the Desk") -> str:
+    url = f"{config.BASE_URL}/" + (f"#card-{card.id}" if card else "")
+    return f'<a href="{_esc(url)}" style="color:{ACCENT};text-decoration:underline">{_esc(label)}</a>'
+
+
+def _box(inner: str) -> str:
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;'
+            f'border:1px solid {LINE};border-radius:6px;margin:0 0 14px"><tr><td style="padding:20px">{inner}</td></tr></table>')
+
+
+def card_html(session: Session, card: Card, stacked: bool) -> str:
+    subj = session.get(Subject, card.subject_id)
+    area = cards.AREA_LABELS.get(subj.area if subj else "", "")
+    kind = {"urgent": "Urgent", "decision": "Decision", "fyi": "Worth knowing"}[card.kind]
+    inner = _kick(f"{kind}" + (f" · {area}" if area else ""), card.kind == "urgent") + _title(card.title)
+    if card.image and card.kind == "urgent":
+        inner += (f'<img src="{_esc(card.image)}" alt="" width="536" style="width:100%;max-width:536px;height:auto;'
+                  f'border-radius:4px;display:block;margin:0 0 12px">')
+    if card.body:
+        inner += _p(card.body)
+    if card.case_for or card.case_against:
+        inner += _p(f"The case for: {card.case_for}\nThe case against: {card.case_against}", 14)
+    if card.recommendation:
+        inner += (f'<div style="font:400 14.5px/1.5 {SANS};color:{INK};border-top:1px solid {LINE};padding-top:10px;'
+                  f'margin:0 0 12px"><b style="color:{ACCENT}">My take:</b> {_esc(card.recommendation)}</div>')
+    inner += f'<div style="margin:4px 0 2px">{_buttons(card, stacked)}</div>'
+    inner += f'<div style="font:500 13.5px/1.4 {SANS};margin-top:6px">{_desk_link(card, "How I got here")}</div>'
+    return _box(inner)
+
+
+def _wrap(subject: str, inner: str, footer: str, preheader: str = "") -> str:
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>{_esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:{CANVAS}">
+<span style="display:none;max-height:0;overflow:hidden;opacity:0">{_esc(preheader)}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{CANVAS}"><tr><td align="center" style="padding:20px 12px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px"><tr><td>
+{inner}
+<div style="font:400 12.5px/1.5 {SANS};color:{MUTED};padding:4px 4px 0">{footer}</div>
+</td></tr></table></td></tr></table></body></html>"""
+
+
+def _send(session: Session, kind: str, key: str, subject: str, html: str, text: str, sent_cards: list[Card]) -> Newsletter:
+    from app import mailcommands
+
+    nl = Newsletter(kind=kind, edition_key=key, subject=subject, markdown=text, html=html,
+                    thread_ids=[c.id for c in sent_cards])
+    if session.scalar(select(Newsletter.id).where(Newsletter.edition_key == key)):
+        nl.edition_key = f"{key}:{utcnow():%H%M%S}"
+    session.add(nl)
+    session.flush()
+    try:
+        nl.resend_id = emailer.send(emailer.recipients(session), subject, html, text, reply_to=mailcommands.ask_address())
+        nl.sent_at = utcnow()
+        for c in sent_cards:
+            c.sent_at = nl.sent_at
+    except emailer.EmailError as e:
+        nl.error = str(e)[:2000]
+    session.commit()
+    return nl
+
+
+# --- urgent ------------------------------------------------------------------------------------------
+
+
+def urgent(session: Session, card: Card, send: bool = True) -> tuple[str, str]:
+    subject = card.title[:150]
+    footer = ('Reply to tell me anything: "remind me next week," "skip pop-ups outside Boston."<br>'
+              f"You only hear from me when something needs you. {_desk_link()}")
+    html = _wrap(subject, card_html(session, card, stacked=True), footer, card.body[:110])
+    if send:
+        _send(session, "cos_urgent", f"cos-urgent:{card.id}", subject, html, f"{card.title}\n\n{card.body}", [card])
+    return subject, html
+
+
+def deliver_urgent(session: Session) -> int:
+    rows = list(session.scalars(select(Card).where(Card.kind == "urgent", Card.status == "open", Card.sent_at.is_(None))))
+    for c in rows:
+        urgent(session, c)
+    return len(rows)
+
+
+# --- evening decisions ------------------------------------------------------------------------------------
+
+
+def pending_decisions(session: Session) -> list[Card]:
+    return list(session.scalars(select(Card).where(Card.kind == "decision", Card.status == "open", Card.sent_at.is_(None))
+                                .order_by(Card.created_at)))
+
+
+def evening(session: Session, send: bool = True) -> Newsletter | tuple[str, str] | None:
+    rows = pending_decisions(session)
+    if not rows:
+        return None
+    n = len(rows)
+    words = {1: "One thing needs", 2: "Two things need", 3: "Three things need"}.get(n, f"{n} things need")
+    subject = f"{n} decision{'s' if n != 1 else ''} tonight"
+    inner = _p(f"{words} you. Everything else is on the Desk.") + "".join(card_html(session, c, stacked=False) for c in rows)
+    html = _wrap(subject, inner, f"Reply to tell me anything. {_desk_link()}", "; ".join(c.title for c in rows)[:110])
+    if not send:
+        return subject, html
+    text = "\n\n".join(f"{c.title}\n{c.body}" for c in rows)
+    return _send(session, "cos_evening", f"cos-evening:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text, rows)
+
+
+# --- Sunday weekly 1:1 --------------------------------------------------------------------------------------
+
+
+class _Answer(llm.Lenient):
+    label: str = ""
+    effect: str = Field(default="none", description="instruction, mute, link or none")
+    instruction: str = Field(default="", description="For instruction or mute: the standing instruction this answer means")
+    area: str = ""
+    mute_prefix: str = Field(default="", description="For mute: the subject key prefix to mute, from the subjects listed")
+    link: str = Field(default="", description="For link: an app path like /trips or /races")
+
+
+class _Question(llm.Lenient):
+    text: str = ""
+    answers: list[_Answer] = Field(default_factory=list)
+
+
+class _Questions(llm.Lenient):
+    questions: list[_Question] = Field(default_factory=list)
+
+
+def _q_signer() -> URLSafeTimedSerializer:
+    from app.share import _secret
+
+    return URLSafeTimedSerializer(_secret(), salt="cos-question")
+
+
+def answer_url(question: str, answer: _Answer) -> str:
+    token = _q_signer().dumps({"q": question[:300], "a": answer.model_dump()})
+    return f"{config.BASE_URL}/q/{token}"
+
+
+def read_answer(token: str) -> tuple[str, _Answer] | None:
+    try:
+        data = _q_signer().loads(token, max_age=30 * 24 * 3600)
+        return data["q"], _Answer(**data["a"])
+    except (BadSignature, KeyError, TypeError, ValueError):
+        return None
+
+
+def apply_answer(session: Session, question: str, answer: _Answer) -> tuple[str, str | None]:
+    """Returns (confirmation line, path to go to or None)."""
+    from app.models import Instruction
+
+    if answer.effect in ("instruction", "mute") and answer.instruction.strip():
+        session.add(Instruction(text=answer.instruction.strip()[:500], area=answer.area or "other", source="learned"))
+    if answer.effect == "mute" and answer.mute_prefix.strip():
+        for subj in session.scalars(select(Subject).where(Subject.key.like(f"{answer.mute_prefix.strip()}%"))):
+            subj.state = "muted"
+    session.commit()
+    if answer.effect == "link" and answer.link.startswith("/") and not answer.link.startswith("//"):
+        return "Okay.", answer.link
+    return ("Noted. I'll keep that in mind." if answer.effect != "none" else "Okay."), None
+
+
+def questions(session: Session) -> list[_Question]:
+    from app import trips
+    from app.cos.leader import subjects_context, system_prompt
+
+    plans = [trips.describe(t) for t in trips.upcoming(session)] or ["none"]
+    try:
+        res = llm.generate(
+            purpose="cos_questions", role="leader", system=system_prompt(session),
+            user=(f"Trips planned: {'; '.join(plans)}\nSubjects on file:\n{subjects_context(session, 40)}\n\n"
+                  "Write the two questions whose answers would most change what you bring the owner next month (a goal "
+                  "you're unsure of, a trip you don't know about, a rule that may be stale). Each has exactly two one-tap "
+                  "answers. For each answer say what it does: 'instruction' (add a standing instruction, write it), 'mute' "
+                  "(also mute subjects starting with a key prefix from the list), 'link' (open an app page: /trips, /races, "
+                  "/wallet, /instructions) or 'none'. JSON: {\"questions\": [{\"text\": \"...\", \"answers\": [{\"label\": "
+                  "\"Yes\", \"effect\": \"instruction\", \"instruction\": \"...\", \"area\": \"races\", \"mute_prefix\": \"\", "
+                  "\"link\": \"\"}]}]}"),
+            max_tokens=1500, effort="low", schema=_Questions, critical=True,
+            fake=lambda: _Questions(questions=[_Question(text="Anything coming up I should know about?", answers=[
+                _Answer(label="Nothing planned", effect="none"), _Answer(label="Add a trip", effect="link", link="/trips")])]),
+        )
+        return [q for q in res.parsed.questions if q.text and len(q.answers) >= 2][:2]
+    except (llm.LlmError, llm.BudgetExceeded):
+        return []
+
+
+def _running_line(session: Session) -> str:
+    summary = settings_store.get(session, "strava_summary") or ""
+    this = re.search(r"This week so far \([^)]*\): ([^\n]+?)\.\s*$", summary, re.M)
+    last = re.search(r"Last week \([^)]*\): ([^\n]+?)\.\s*$", summary, re.M)
+    avg = re.search(r"averaged ([\d.]+ mi/week)", summary)
+    parts = []
+    if this:
+        parts.append(f"This week (Mon–Sun): {this.group(1)}.")
+    if last:
+        parts.append(f"Last week: {last.group(1)}.")
+    if avg:
+        parts.append(f"The four weeks before averaged {avg.group(1).replace('mi/week', 'mi a week')}.")
+    return " ".join(parts)
+
+
+def _section(label: str) -> str:
+    return (f'<div style="font:600 11px/1.3 {SANS};letter-spacing:.09em;text-transform:uppercase;color:{MUTED};'
+            f'margin:16px 0 8px">{_esc(label)}</div>')
+
+
+def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
+    from app import races, trips
+
+    now = utcnow()
+    week = now - timedelta(days=7)
+    done = list(session.scalars(select(Card).where(Card.status == "acted", Card.acted_at >= week,
+                                                   Card.action_taken.in_(["done", "mute", "less"])).order_by(Card.acted_at)))
+    still = list(session.scalars(select(Card).where(Card.status == "open", Card.kind.in_(["urgent", "decision"]))
+                                 .order_by(Card.created_at)))[:5]
+    worth = list(session.scalars(select(Card).where(Card.status == "open", Card.kind == "fyi", Card.created_at >= week)
+                                 .order_by(Card.created_at.desc())))
+
+    dates: list[tuple[datetime, str]] = []
+    for race, d in races.upcoming_dates(session, 8):
+        dates.append((d.date, f"{race.name}: {d.label}" + ("" if d.confirmed else " (expected)")))
+    for t in trips.upcoming(session, within_days=7):
+        if t.start_date:
+            dates.append((t.start_date, f"{t.name} starts"))
+    for subj in session.scalars(select(Subject).where(Subject.state == "snoozed", Subject.snooze_until <= now + timedelta(days=8))):
+        dates.append((subj.snooze_until, f"Reminder: {subj.title}"))
+    dates.sort(key=lambda x: x[0])
+
+    inner = ""
+    if done:
+        phrase = {"done": "", "mute": "Skipped: ", "less": "Less of: "}
+        inner += _section("Done this week") + "".join(
+            f'<div style="font:400 15px/1.5 {SANS};color:{INK};margin:0 0 6px"><span style="color:{ACCENT};font-weight:700">✓</span>'
+            f'&nbsp; {_esc(phrase.get(c.action_taken, "") + c.title)}</div>' for c in done[:8])
+    if still:
+        inner += _section("Still open")
+        for c in still:
+            first = (c.actions or [{}])[0]
+            inner += (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 8px"><tr>'
+                      f'<td style="font:400 15px/1.4 {SANS};color:{INK};padding-right:10px">{_esc(c.title)}</td>'
+                      f'<td align="right" style="white-space:nowrap">{_button(first.get("label", "Open"), links.action_url(c.id, first.get("verb", "done"), first.get("arg") or ""), False, False)}</td>'
+                      f'</tr></table>')
+    if dates:
+        inner += _section("Next week") + "".join(
+            f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 6px"><tr>'
+            f'<td style="font:600 15px/1.4 {SANS};color:{INK};width:74px;vertical-align:top">{d:%a %-d}</td>'
+            f'<td style="font:400 15px/1.4 {SANS};color:{INK}">{_esc(label)}</td></tr></table>' for d, label in dates[:8])
+    run = _running_line(session)
+    if run:
+        inner += _section("Running") + _p(run)
+    body = _box(inner or _p("A quiet week. Nothing was decided and nothing is waiting."))
+    qs = questions(session)
+    for i, q in enumerate(qs):
+        lead = (f'<div style="font:400 13px/1.4 {SANS};color:{MUTED};margin:0 0 6px">'
+                f'{"Two questions for you" if len(qs) == 2 else "A question for you"}</div>') if i == 0 else ""
+        btns = "".join(_button(a.label, answer_url(q.text, a), j == 0, False) for j, a in enumerate(q.answers[:2]))
+        body += _box(lead + _title(q.text, 18) + f'<div style="margin-top:4px">{btns}</div>')
+    footer = ""
+    if worth:
+        sample = ", ".join(c.title for c in worth[:2])
+        n = len(worth)
+        label = str(n) + (" thing" if n == 1 else " things") + " worth knowing"
+        verb = "is" if n == 1 else "are"
+        more = "…" if n > 2 else ""
+        footer += _desk_link(None, label) + " " + verb + " on your Desk: " + _esc(sample) + more + ".<br>"
+    footer += "Reply to tell me anything."
+    subject = "Our weekly 1:1"
+    html = _wrap(subject, body, footer, "What got done, what's open, and next week's dates.")
+    if not send:
+        return subject, html
+    text = "\n".join([c.title for c in done] + [c.title for c in still] + [label for _, label in dates])
+    return _send(session, "cos_weekly", f"cos-weekly:{datetime.now(config.TZ):%G-W%V}", subject, html, text, [])
