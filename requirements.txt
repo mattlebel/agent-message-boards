@@ -13,3 +13,5 @@ resend==2.50.0
 SQLAlchemy==2.1.5
 tzdata==2026.5
 uvicorn[standard]==0.54.0
+# FastAPI 0.146's telemetry calls opentelemetry's get_logger with the pre-1.46 signature; 1.46.0 breaks every request.
+opentelemetry-api==1.45.2
