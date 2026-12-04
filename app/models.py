@@ -378,3 +378,66 @@ class TripTask(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+# --- Chief of Staff ---------------------------------------------------------------------------
+
+
+class Subject(Base):
+    """One thing the chief of staff tracks ("nyc-2027:nyrr-renewal", "inciardi:machine:30-rock").
+
+    A subject gets at most one open card. It only gets a new card when its facts change, or when a
+    snooze runs out, which is what keeps the same news from coming back every day."""
+
+    __tablename__ = "cos_subjects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), unique=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    area: Mapped[str] = mapped_column(String(40), default="")  # inciardi, races, trips, wallet, reading, ...
+    state: Mapped[str] = mapped_column(String(20), default="open")  # open, done, snoozed, muted
+    snooze_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    facts: Mapped[dict] = mapped_column(JSON, default=dict)
+    facts_hash: Mapped[str] = mapped_column(String(64), default="")
+    last_card_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Card(Base):
+    """Something the chief of staff brings to the owner: urgent (sent now), decision (evening email when
+    there are any) or fyi (Sunday). Buttons are actions; tapping one records what the owner decided."""
+
+    __tablename__ = "cos_cards"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="decision")  # urgent, decision, fyi
+    title: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    recommendation: Mapped[str] = mapped_column(Text, default="")
+    case_for: Mapped[str] = mapped_column(Text, default="")  # only for real tradeoffs
+    case_against: Mapped[str] = mapped_column(Text, default="")
+    actions: Mapped[list] = mapped_column(JSON, default=list)  # [{"verb": "done", "label": "Done", "arg": ""}]
+    how: Mapped[dict] = mapped_column(JSON, default=dict)  # {"facts": [...], "sources": [...], "checks": [...]}
+    evidence: Mapped[list] = mapped_column(JSON, default=list)  # item ids that led to it
+    image: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open, acted, superseded, expired
+    action_taken: Mapped[str] = mapped_column(String(60), default="")
+    reason: Mapped[str] = mapped_column(String(200), default="")  # the optional "why" after an action
+    undo: Mapped[dict] = mapped_column(JSON, default=dict)  # subject state before the last action
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    acted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class Instruction(Base):
+    """A standing instruction the chief of staff follows ("Never suggest trips for prints")."""
+
+    __tablename__ = "cos_instructions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    area: Mapped[str] = mapped_column(String(40), default="")
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual, learned
+    from_card_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
