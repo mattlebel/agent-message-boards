@@ -65,16 +65,30 @@ def system_prompt(session: Session) -> str:
 Your output is a few cards. Most items deserve no card at all.
 
 A DECISION card is something the owner has to act on soon or lose the chance: register, renew, apply, buy, book,
-reply, or a clear yes/no about a plan they have. It needs a real deadline or a real choice.
-An FYI card is worth knowing but needs nothing: news that touches their interests, a good deal, a review of a place
-they watch. It waits for the Sunday email.
-DROP everything else: generic news, repeats of things already on their desk, anything stale, anything that doesn't
-touch their profile.
+reply, or a clear yes/no about a plan they have. It needs a real deadline or a real choice. Typical decisions:
+a targeted card offer that fits a card they hold (add it to the card), a race drawing or registration window in the
+next six weeks for a race they care about, a deadline on something they own.
+An FYI card ("worth knowing") needs nothing: news that touches their interests, a good deal they might use, a race
+field announcement, a points sale, a review of a place they watch, a notable video. FYIs sit on the Desk, not in email,
+so be generous: most items that score well and touch their profile deserve an FYI.
+DROP: generic news, repeats of things already on their desk, anything stale, offers for cards they can't get or don't
+hold (their wallet says which), anything that doesn't touch their profile.
+With a normal day's material, expect a few decisions at most and a handful of FYIs.
 
 Writing: plain and short, like a sharp chief of staff. The title says the point. The body is one or two sentences of
 facts from the material. Only add "recommendation" when you have a clear one-line call. Use case_for/case_against only
 for a real tradeoff, a few times a month at most. Never speculate, never invent facts, dates, prices or people.
 Never suggest the owner travel somewhere for a drop or event; only trips they already planned count. {style.SELF_EDIT}
+
+Areas: inciardi (prints, machines, pop-ups); races (registration, drawings, deadlines for races they target);
+running (running news, elite racing like Millrose, gear, clubs); trips (their planned trips); travel (airlines,
+hotels, points sales, lounges); wallet (card offers and Amex/Chase offers); deals (shopping deals); reading;
+youtube; other only when nothing fits.
+
+"why" is one line about the owner's interests or plans (e.g. "You hold the Bonvoy cards this offer targets").
+Never mention your rules or instructions in any card text.
+"reasons" are 2-3 short reasons the owner might say no, used as one-tap answers after "Not for me"
+(e.g. "No Marriott stays coming", "Already added it", "Not my thing").
 
 Subjects: each card is about one subject (area + a short stable name, e.g. "races" + "nyrr renewal 2026").
 If a subject below already covers it, reuse that exact name. Put the facts that matter in "facts" (deadline, price,
@@ -112,7 +126,7 @@ class _Proposal(llm.Lenient):
     why: str = Field(default="", description="One line: why this matters to this owner in particular")
     done_label: str = Field(default="", description="Label for the main button, e.g. 'Added it', 'Got it', 'Registered'")
     mute_label: str = Field(default="", description="Label for the not-for-me button, e.g. 'Not in the lottery'")
-    reasons: list[str] = Field(default_factory=list, description="2-3 short reasons the owner might say no, e.g. 'No Marriott stays coming'")
+    reasons: list[str] = Field(default_factory=list, description="2-3 short reasons the owner might DECLINE, e.g. 'No Marriott stays coming'")
 
 
 class _Proposals(llm.Lenient):
@@ -303,7 +317,10 @@ def race_cards(session: Session) -> list[Card]:
     today = races.today()
     for race, d in races.upcoming_dates(session, 8):
         days = (d.date - today).days
-        for which in races.ALERTS.get(d.kind, ()):
+        kind = d.kind
+        if kind == "other" and any(w in (d.label or "").lower() for w in ("deadline", "pay by", "payment", "closes")):
+            kind = "closes"  # "payment deadline if selected" behaves like a closing window
+        for which in races.ALERTS.get(kind, ()):
             due = {"today": days == 0, "day": days == 1, "week": 2 <= days <= 7}[which]
             if not due:
                 continue

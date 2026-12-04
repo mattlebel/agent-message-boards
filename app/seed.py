@@ -423,6 +423,29 @@ def _drop_blocked_pages(session: Session) -> str:
     return f"removed {len(rows)} blocked page sources"
 
 
+def _reconsider_recent_items(session: Session) -> str:
+    """The Chief of Staff's first prompt was too strict. Clear its two shadow cards and let it look at the last
+    three days of items again with the recalibrated prompt (shadow mode only; nothing was emailed)."""
+    from datetime import timedelta
+
+    from app import settings_store
+    from app.db import utcnow
+    from app.models import Card, Item, Subject
+
+    if settings_store.get(session, "cos_mode") == "live":
+        return "skipped (live)"
+    for c in session.scalars(select(Card)):
+        session.delete(c)
+    for subj in session.scalars(select(Subject)):
+        session.delete(subj)
+    n = 0
+    for it in session.scalars(select(Item).where(Item.fetched_at >= utcnow() - timedelta(days=3))):
+        if (it.extra or {}).get("cos_seen"):
+            it.extra = {k: v for k, v in it.extra.items() if k != "cos_seen"}
+            n += 1
+    return f"{n} items queued for the Chief of Staff again"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -439,6 +462,7 @@ MIGRATIONS = [
     ("2026-12-01-drop-empty-searches", _drop_empty_searches),
     ("2026-12-04-starting-instructions", _starting_instructions),
     ("2026-12-04-drop-blocked-pages", _drop_blocked_pages),
+    ("2026-12-04-reconsider-recent-items", _reconsider_recent_items),
 ]
 
 

@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 KINDS = {"opens": "Registration opens", "closes": "Registration closes", "draw": "Lottery draw",
          "cutoff": "Qualifying cutoff", "race": "Race day", "other": "Date"}
-ALERTS = {"opens": ("today",), "draw": ("today",), "closes": ("week", "day"), "cutoff": ("week",)}
+ALERTS = {"opens": ("today",), "draw": ("week", "today"), "closes": ("week", "day"), "cutoff": ("week",)}
 
 # Starting list: the owner's remaining majors, NYC 2027 (9+1 qualified) and mile races.
 DEFAULT_RACES = [

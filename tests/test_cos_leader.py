@@ -122,3 +122,24 @@ def test_cycle_runs_in_fake_mode():
         settings_store.set(s, "cos_mode", "shadow")
         _wipe_cos(s)
         assert cards.rules_text(s) == cards.rules_text(s)
+
+
+def test_draw_heads_up_and_payment_deadline():
+    init_db()
+    with session_scope() as s:
+        _wipe_cos(s)
+        today = races.today()
+        race = Race(name="Test Lottery Marathon", kind="major")
+        s.add(race)
+        s.flush()
+        s.add_all([RaceDate(race_id=race.id, kind="draw", label="Lottery results emailed", date=today + timedelta(days=4)),
+                   RaceDate(race_id=race.id, kind="other", label="Payment deadline if selected", date=today + timedelta(days=6))])
+        s.flush()
+        made = leader.race_cards(s)
+        titles = " | ".join(c.title for c in made)
+        assert len(made) == 2 and "Lottery results emailed" in titles and "Payment deadline" in titles
+        assert all(c.kind == "decision" for c in made)
+        for d in s.scalars(select(RaceDate).where(RaceDate.race_id == race.id)):
+            s.delete(d)
+        s.delete(race)
+        _wipe_cos(s)
