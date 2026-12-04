@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, utcnow
@@ -441,3 +441,57 @@ class Instruction(Base):
     from_card_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# --- App ideas ----------------------------------------------------------------------------------------
+
+
+class AppIdea(Base):
+    """A change to the app itself, suggested from usage (or by the owner) and built by Claude Code on GitHub."""
+
+    __tablename__ = "app_ideas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10), default="new")  # cut, new
+    source: Mapped[str] = mapped_column(String(10), default="chief")  # chief, owner
+    title: Mapped[str] = mapped_column(Text, default="")
+    noticed: Mapped[str] = mapped_column(Text, default="")  # the usage evidence
+    plan: Mapped[list] = mapped_column(JSON, default=list)  # steps, as approved
+    effect: Mapped[str] = mapped_column(Text, default="")  # savings or build cost, one line
+    touches_ui: Mapped[bool] = mapped_column(Boolean, default=False)
+    mockup_html: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(Text, default="")  # "anything else" from the owner
+    # suggested -> building -> ready -> merged; or declined / failed
+    status: Mapped[str] = mapped_column(String(20), default="suggested")
+    issue_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    pr_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    pr_url: Mapped[str] = mapped_column(Text, default="")
+    head_sha: Mapped[str] = mapped_column(String(64), default="")  # the commit the last ready email covered
+    summary: Mapped[str] = mapped_column(Text, default="")  # "what changed", from the pull request
+    tests: Mapped[str] = mapped_column(Text, default="")  # "passing (86)", "failing"
+    shown_in: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # newsletter id it was offered in
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ready_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class IdeaShot(Base):
+    """A before/after screenshot of a page an app change touched (taken by the GitHub screenshot workflow)."""
+
+    __tablename__ = "idea_shots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[int] = mapped_column(Integer, index=True)
+    stage: Mapped[str] = mapped_column(String(10))  # before, after
+    path: Mapped[str] = mapped_column(String(200), default="/")
+    png: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PageView(Base):
+    """Daily count of visits per page (signed in), so app ideas can notice what goes unused."""
+
+    __tablename__ = "page_views"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page: Mapped[str] = mapped_column(String(40), index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD, Eastern
+    count: Mapped[int] = mapped_column(Integer, default=0)

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ idea.title if idea else 'The Board' }}</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,600&display=swap">
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/memo.css">
+</head>
+<body>
+<main class="action-page">
+  <div class="box" {% if state == 'mockup' %}style="max-width:640px"{% endif %}>
+    {% if state == 'invalid' %}
+      <p class="big">That link doesn't work anymore.</p>
+      <a class="lk" href="/changes">App changes</a>
+    {% elif state == 'pending' %}
+      <span class="kick">App idea</span>
+      <form method="post" action="/i/{{ token }}" id="act"><p class="big">{{ label }}…</p>
+        <noscript><button class="b pri full" type="submit">Confirm: {{ label }}</button></noscript></form>
+      <script>document.getElementById("act").submit();</script>
+    {% elif state == 'edit' %}
+      <span class="kick">App idea · {{ 'Cut' if idea.kind == 'cut' else 'New' }}</span>
+      <p class="big" style="font-size:1.5rem">{{ idea.title }}</p>
+      <form method="post" action="/i/{{ token }}/edit" style="display:grid;gap:0">
+        <span class="gh" style="margin-top:4px">The plan · uncheck or edit any line</span>
+        {% for step in idea.plan %}
+        <div style="display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--m-line)">
+          <input type="checkbox" id="keep-{{ loop.index0 }}" name="keep" value="{{ loop.index0 }}" checked style="margin:0" aria-label="Keep this step">
+          <input id="step-{{ loop.index0 }}" name="step_{{ loop.index0 }}" value="{{ step }}" style="margin:0">
+        </div>
+        {% endfor %}
+        <label for="notes" class="gh" style="margin-top:14px">Anything else</label>
+        <textarea id="notes" name="notes" rows="4" placeholder="Anything you want different"></textarea>
+        <button class="b pri full" type="submit">Build it</button>
+      </form>
+      <p class="muted" style="font-size:.85rem">Claude Code builds it on GitHub and emails you when it's ready to merge, usually within 20 minutes.</p>
+    {% elif state == 'changes' %}
+      <span class="kick">{{ idea.title }}</span>
+      <p class="big" style="font-size:1.5rem">What should change?</p>
+      <form method="post" action="/i/{{ token }}/changes" style="display:grid;gap:10px">
+        <textarea id="note" name="note" rows="6" required placeholder="e.g. Put the new button second"></textarea>
+        <button class="b pri full" type="submit">Send to Claude</button>
+      </form>
+      <p class="muted" style="font-size:.85rem">You'll get a new “Ready” email when it's updated.</p>
+    {% elif state == 'mockup' %}
+      <span class="kick">App idea · {{ 'Cut' if idea.kind == 'cut' else 'New' }} · mockup</span>
+      <p class="big" style="font-size:1.5rem">{{ idea.title }}</p>
+      <p class="muted" style="font-size:.85rem;margin:0">A low-detail sketch of the change, drawn before anything is built.</p>
+      <iframe title="Mockup" sandbox srcdoc="{{ mockup_doc }}" style="width:100%;min-height:340px;border:1px dashed var(--m-muted);border-radius:6px;background:var(--m-canvas)"></iframe>
+      {% if idea.status == 'suggested' %}
+      <div class="brow">
+        <a class="b pri" href="/i/{{ build_token }}">Build it</a>
+        <a class="b" href="/i/{{ edit_token }}/edit">Build with changes</a>
+        <a class="b" href="/i/{{ decline_token }}">Not now</a>
+      </div>
+      {% endif %}
+    {% else %}
+      <span class="kick">{{ idea.title }}</span>
+      <p class="big">{{ message }}</p>
+      <a class="lk" style="margin-top:18px" href="/changes">App changes</a>
+    {% endif %}
+  </div>
+</main>
+</body>
+</html>

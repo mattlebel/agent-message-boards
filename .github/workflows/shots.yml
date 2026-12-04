@@ -1,0 +1,45 @@
+# Before/after screenshots for App idea pull requests. The app downloads the "shots" artifact and puts the
+# pictures in its "Ready to merge" email. Pages come from a "Screens: /, /trips" line in the PR description.
+name: shots
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  shots:
+    if: startsWith(github.head_ref, 'claude/') || contains(github.event.pull_request.body, 'Screens:')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: before
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: after
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r after/requirements.txt playwright && python -m playwright install --with-deps chromium
+      - name: Pages to capture
+        id: pages
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          paths=$(printf '%s' "$BODY" | grep -io 'screens:.*' | head -1 | cut -d: -f2- | tr -d ' `' | tr -cd 'A-Za-z0-9/,_?=&.-')
+          echo "paths=${paths:-/}" >> "$GITHUB_OUTPUT"
+      - name: Before (main)
+        env:
+          PAGES: ${{ steps.pages.outputs.paths }}
+        run: cd before && python ../after/scripts/shots.py --out ../shots --prefix before --paths "$PAGES" || true
+      - name: After (this pull request)
+        env:
+          PAGES: ${{ steps.pages.outputs.paths }}
+        run: cd after && python scripts/shots.py --out ../shots --prefix after --paths "$PAGES"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots/*.png
+          retention-days: 14

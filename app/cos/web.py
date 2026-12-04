@@ -13,7 +13,7 @@ from app import settings_store
 from app.auth import require_user
 from app.cos import cards, leader, links
 from app.db import get_session, utcnow
-from app.models import Card, Instruction, Subject
+from app.models import AppIdea, Card, IdeaShot, Instruction, Subject
 
 router = APIRouter()
 
@@ -29,7 +29,8 @@ def desk_counts(session: Session) -> dict:
     worth = session.scalar(select(func.count(Card.id)).where(Card.status == "open", Card.kind == "fyi",
                                                              Card.created_at >= utcnow() - timedelta(days=14))) or 0
     snoozed = session.scalar(select(func.count(Subject.id)).where(Subject.state == "snoozed")) or 0
-    return {"open": open_n, "worth": worth, "snoozed": snoozed}
+    ready = session.scalar(select(func.count(AppIdea.id)).where(AppIdea.status == "ready")) or 0
+    return {"open": open_n, "worth": worth, "snoozed": snoozed, "ready_changes": ready}
 
 
 def _subjects(session: Session, rows: list[Card]) -> dict[int, Subject]:
@@ -260,6 +261,160 @@ def cos_preview(request: Request, which: str, user=Depends(require_user), sessio
     except emailer.EmailError as e:
         _m().flash(request, f"Preview failed: {e}")
     return RedirectResponse("/settings#cos", status_code=303)
+
+
+# --- App ideas (signed links from emails, and the App changes page) -------------------------------------------
+
+
+def _idea_page(request: Request, **ctx) -> HTMLResponse:
+    return _m().templates.TemplateResponse(request, "idea_page.html", ctx)
+
+
+def _load_idea(session: Session, tok: str, *allowed: str):
+    from app.cos import ideas
+
+    found = ideas.read_token(tok)
+    if found is None or found[1] not in allowed:
+        return None
+    return session.get(AppIdea, found[0])
+
+
+IDEA_LABELS = {"build": "Starting the build", "decline": "Not now", "merge": "Merging"}
+
+
+@router.get("/i/{tok}", response_class=HTMLResponse)
+def idea_link(request: Request, tok: str, session: Session = Depends(get_session)):
+    from app.cos import ideas
+
+    found = ideas.read_token(tok)
+    idea = session.get(AppIdea, found[0]) if found and found[1] in IDEA_LABELS else None
+    if idea is None:
+        return _idea_page(request, state="invalid", idea=None)
+    return _idea_page(request, state="pending", idea=idea, token=tok, label=IDEA_LABELS[found[1]])
+
+
+@router.post("/i/{tok}", response_class=HTMLResponse)
+def idea_apply(request: Request, tok: str, session: Session = Depends(get_session)):
+    from app.cos import github, ideas
+
+    found = ideas.read_token(tok)
+    idea = session.get(AppIdea, found[0]) if found and found[1] in IDEA_LABELS else None
+    if idea is None:
+        return _idea_page(request, state="invalid", idea=None)
+    try:
+        message = {"build": ideas.start_build, "decline": ideas.decline, "merge": ideas.merge}[found[1]](session, idea)
+    except github.GitHubError as e:
+        message = f"GitHub said no: {e}"
+    return _idea_page(request, state="done", idea=idea, message=message)
+
+
+@router.get("/i/{tok}/edit", response_class=HTMLResponse)
+def idea_edit(request: Request, tok: str, session: Session = Depends(get_session)):
+    idea = _load_idea(session, tok, "edit")
+    if idea is None:
+        return _idea_page(request, state="invalid", idea=None)
+    if idea.status != "suggested":
+        return _idea_page(request, state="done", idea=idea, message="This one is already underway.")
+    return _idea_page(request, state="edit", idea=idea, token=tok)
+
+
+@router.post("/i/{tok}/edit", response_class=HTMLResponse)
+async def idea_edit_submit(request: Request, tok: str, session: Session = Depends(get_session)):
+    from app.cos import github, ideas
+
+    idea = _load_idea(session, tok, "edit")
+    if idea is None:
+        return _idea_page(request, state="invalid", idea=None)
+    form = await request.form()
+    keep = {int(k) for k in form.getlist("keep") if str(k).isdigit()}
+    plan = [str(form.get(f"step_{i}") or "") for i in sorted(keep)]
+    try:
+        message = ideas.start_build(session, idea, plan=plan, notes=str(form.get("notes") or ""))
+    except github.GitHubError as e:
+        message = f"GitHub said no: {e}"
+    return _idea_page(request, state="done", idea=idea, message=message)
+
+
+@router.get("/i/{tok}/changes", response_class=HTMLResponse)
+def idea_changes(request: Request, tok: str, session: Session = Depends(get_session)):
+    idea = _load_idea(session, tok, "changes")
+    if idea is None:
+        return _idea_page(request, state="invalid", idea=None)
+    return _idea_page(request, state="changes", idea=idea, token=tok)
+
+
+@router.post("/i/{tok}/changes", response_class=HTMLResponse)
+def idea_changes_submit(request: Request, tok: str, note: str = Form(""), session: Session = Depends(get_session)):
+    from app.cos import github, ideas
+
+    idea = _load_idea(session, tok, "changes")
+    if idea is None:
+        return _idea_page(request, state="invalid", idea=None)
+    try:
+        message = ideas.request_changes(session, idea, note)
+    except github.GitHubError as e:
+        message = f"GitHub said no: {e}"
+    return _idea_page(request, state="done", idea=idea, message=message)
+
+
+@router.get("/i/{tok}/mockup", response_class=HTMLResponse)
+def idea_mockup(request: Request, tok: str, session: Session = Depends(get_session)):
+    from app.cos import ideas
+
+    idea = _load_idea(session, tok, "view")
+    if idea is None or not idea.mockup_html:
+        return _idea_page(request, state="invalid", idea=None)
+    doc = ('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/memo.css"></head>'
+           f'<body style="padding:14px;background:transparent">{idea.mockup_html}</body></html>')
+    return _idea_page(request, state="mockup", idea=idea, mockup_doc=doc, build_token=ideas.token(idea.id, "build"),
+                      edit_token=ideas.token(idea.id, "edit"), decline_token=ideas.token(idea.id, "decline"))
+
+
+@router.get("/i/{tok}/shot/{shot_id}.png")
+def idea_shot(tok: str, shot_id: int, session: Session = Depends(get_session)):
+    from fastapi.responses import Response
+
+    idea = _load_idea(session, tok, "view")
+    shot = session.get(IdeaShot, shot_id) if idea else None
+    if shot is None or shot.idea_id != idea.id:
+        raise HTTPException(404)
+    return Response(shot.png, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/changes", response_class=HTMLResponse)
+def changes_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
+    from app.cos import github, ideas
+
+    rows = list(session.scalars(select(AppIdea).order_by(AppIdea.id.desc()).limit(80)))
+    order = {"ready": 0, "building": 1, "suggested": 2, "merged": 3, "failed": 4, "declined": 5}
+    rows.sort(key=lambda r: (order.get(r.status, 9), -r.id))
+    tokens = {r.id: {a: ideas.token(r.id, a) for a in ("view", "edit", "changes")} for r in rows}
+    return _m().render(request, "changes.html", nav="changes", rows=rows, tokens=tokens, github_ready=github.configured())
+
+
+@router.post("/changes/suggest")
+def changes_suggest(request: Request, background: BackgroundTasks, text: str = Form(...), user=Depends(require_user)):
+    from app.cos import ideas
+
+    if text.strip():
+        background.add_task(_m().run_bg, ideas.from_owner, text.strip()[:2000])
+        _m().flash(request, "Writing it up as a plan. Refresh in a minute.")
+    return RedirectResponse("/changes", status_code=303)
+
+
+@router.post("/changes/{idea_id}/{action}")
+def changes_act(request: Request, idea_id: int, action: str, user=Depends(require_user), session: Session = Depends(get_session)):
+    from app.cos import github, ideas
+
+    idea = session.get(AppIdea, idea_id)
+    if idea is None or action not in ("build", "decline", "merge"):
+        raise HTTPException(404)
+    try:
+        message = {"build": ideas.start_build, "decline": ideas.decline, "merge": ideas.merge}[action](session, idea)
+    except github.GitHubError as e:
+        message = f"GitHub said no: {e}"
+    _m().flash(request, message)
+    return RedirectResponse("/changes", status_code=303)
 
 
 # --- Instructions -------------------------------------------------------------------------------------

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}App changes{% endblock %}
+{% block content %}
+<div class="page-head"><h2>App changes</h2><span class="who">Ideas, builds and what shipped</span></div>
+<p class="lede-m">Every idea your Chief of Staff suggested and every change Claude Code built. Nothing ships until you merge it.{% if not github_ready %} <b>GitHub isn't connected yet:</b> add GITHUB_TOKEN on Render to build ideas.{% endif %}</p>
+{% if not rows %}<p class="empty">No ideas yet. The first one comes with the next evening or Sunday email.</p>{% endif %}
+<div>
+{% for r in rows %}
+  <div class="chg-row">
+    <span class="stat {{ r.status }}">{{ {'suggested': 'Suggested', 'building': 'Building', 'ready': 'Ready', 'merged': 'Merged', 'declined': 'Declined', 'failed': 'Failed'}[r.status] }}</span>
+    <span><b>{{ r.title }}</b><small>{{ 'Cut' if r.kind == 'cut' else 'New' }}{% if r.source == 'owner' %} · your idea{% endif %}{% if r.status == 'ready' and r.tests %} · tests {{ r.tests }}{% endif %}{% if r.status == 'building' and r.decided_at %} · started {{ r.decided_at | ago }}{% endif %}{% if r.status == 'merged' and r.ready_at %} · shipped {{ r.ready_at | et('%b %-d') }}{% endif %}{% if r.status == 'declined' and r.decided_at %} · Not now · {{ r.decided_at | et('%b %-d') }}{% endif %}{% if r.error %} · {{ r.error }}{% endif %}</small>
+      {% if r.status == 'suggested' %}<details class="how" style="border:0;padding-top:4px;margin:0"><summary>The plan</summary>{% if r.noticed %}<p style="margin:6px 0 4px">{{ r.noticed }}</p>{% endif %}<ul>{% for p in r.plan %}<li>{{ p }}</li>{% endfor %}</ul>{% if r.effect %}<span class="src">{{ r.effect }}</span>{% endif %}{% if r.mockup_html %}<a href="/i/{{ tokens[r.id].view }}/mockup">See the mockup</a>{% endif %}</details>{% endif %}
+    </span>
+    <span class="brow">
+      {% if r.status == 'ready' %}
+        <form method="post" action="/changes/{{ r.id }}/merge"><button class="b pri" type="submit">Merge</button></form>
+        <a class="b" href="/i/{{ tokens[r.id].changes }}/changes">Request changes</a>
+      {% elif r.status == 'suggested' %}
+        <form method="post" action="/changes/{{ r.id }}/build"><button class="b pri" type="submit">Build it</button></form>
+        <a class="b" href="/i/{{ tokens[r.id].edit }}/edit">With changes</a>
+        <form method="post" action="/changes/{{ r.id }}/decline"><button class="b" type="submit">Not now</button></form>
+      {% endif %}
+      {% if r.pr_url %}<a class="lk" href="{{ r.pr_url }}" target="_blank" rel="noopener">GitHub</a>{% endif %}
+    </span>
+  </div>
+{% endfor %}
+</div>
+<div class="gh">Suggest your own change</div>
+<form method="post" action="/changes/suggest" style="display:grid;gap:8px;max-width:720px">
+  <textarea id="suggest" name="text" rows="3" required placeholder="e.g. Add my Garmin data alongside Strava"></textarea>
+  <div><button class="b pri" type="submit">Turn it into a plan</button></div>
+</form>
+<p class="small muted" style="margin-top:6px">Your Chief of Staff writes it up as an idea with a plan you can edit, then you choose Build it.</p>
+{% endblock %}

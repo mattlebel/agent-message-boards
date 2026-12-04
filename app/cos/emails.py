@@ -120,6 +120,81 @@ def _send(session: Session, kind: str, key: str, subject: str, html: str, text: 
     return nl
 
 
+# --- app ideas ----------------------------------------------------------------------------------------------
+
+
+def idea_html(idea) -> str:
+    from app.cos import ideas
+
+    kind = "Cut" if idea.kind == "cut" else "New"
+    inner = _kick(f"App idea · {kind}" + (" · changes a screen" if idea.touches_ui else "")) + _title(idea.title)
+    if idea.noticed:
+        inner += (f'<div style="background:{CANVAS};border-radius:4px;padding:10px 12px;font:400 14px/1.5 {SANS};color:{INK};'
+                  f'margin:0 0 12px"><b>What I noticed:</b> {_esc(idea.noticed)}</div>')
+    if idea.plan:
+        inner += _section("What would change") + "".join(
+            f'<div style="font:400 14.5px/1.45 {SANS};color:{INK};margin:0 0 4px">•&nbsp; {_esc(p)}</div>' for p in idea.plan)
+    if idea.touches_ui and idea.mockup_html:
+        inner += (f'<div style="font:500 13.5px/1.4 {SANS};margin:10px 0 0"><a href="{_esc(ideas.url(idea.id, "view", "/mockup"))}" '
+                  f'style="color:{ACCENT};text-decoration:underline">See the mockup</a></div>')
+    if idea.effect:
+        inner += f'<div style="font:400 13px/1.4 {SANS};color:{MUTED};margin:10px 0 12px">{_esc(idea.effect)}</div>'
+    inner += (_button("Build it", ideas.url(idea.id, "build"), True, False)
+              + _button("Build with changes", ideas.url(idea.id, "edit", "/edit"), False, False)
+              + _button("Not now", ideas.url(idea.id, "decline"), False, False))
+    return _box(inner)
+
+
+def _with_idea(session: Session, inner: str, newsletter_id_hint: int | None = None):
+    """Append this email's app idea (if one can be written). Returns (inner, idea)."""
+    from app.cos import ideas
+
+    idea = ideas.for_email(session)
+    return (inner + idea_html(idea), idea) if idea is not None else (inner, None)
+
+
+def ready(session: Session, idea, send: bool = True):
+    """'Ready: <change>' with what changed, before/after screenshots, tests, Merge / Request changes."""
+    from app.cos import ideas
+    from app.models import IdeaShot
+
+    subject = f"Ready: {idea.title}"[:150]
+    inner = _kick("Ready to merge") + _title(idea.title)
+    lines = [ln.strip().lstrip("-*• ").strip() for ln in (idea.summary or "").splitlines() if ln.strip()]
+    if idea.notes.strip():
+        lines.append(f"Your note: {idea.notes.strip()}")
+    if lines:
+        inner += _section("What changed") + "".join(
+            f'<div style="font:400 14.5px/1.45 {SANS};color:{INK};margin:0 0 4px">•&nbsp; {_esc(ln)}</div>' for ln in lines[:10])
+    shots = list(session.scalars(select(IdeaShot).where(IdeaShot.idea_id == idea.id).order_by(IdeaShot.path, IdeaShot.stage)))
+    befores = {s.path: s for s in shots if s.stage == "before"}
+    afters = {s.path: s for s in shots if s.stage == "after"}
+    pairs = [(befores.get(p), afters[p]) for p in afters][:2]
+    if pairs:
+        inner += _section("Before and after")
+        for b, a in pairs:
+            cells = "".join(
+                f'<td width="50%" style="padding:0 4px;vertical-align:top"><img src="{_esc(ideas.url(idea.id, "view", f"/shot/{s.id}.png"))}" '
+                f'alt="{label} {s.path}" width="260" style="width:100%;height:auto;border:1px solid {LINE};border-radius:4px;display:block">'
+                f'<div style="font:400 12px/1.4 {SANS};color:{MUTED};margin-top:4px">{label}: {_esc(s.path)}</div></td>'
+                for s, label in ((b, "Before"), (a, "After")) if s is not None)
+            inner += f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 10px"><tr>{cells}</tr></table>'
+    tests = {"passing": "Tests passing.", "failing": "Tests are failing; you may want to request changes.",
+             "didn't run": "The tests didn't run."}.get(idea.tests, "")
+    inner += _p(f"{tests} It goes live on the app a few minutes after you merge.".strip())
+    inner += (_button("Merge", ideas.url(idea.id, "merge"), True, False)
+              + _button("Request changes", ideas.url(idea.id, "changes", "/changes"), False, False))
+    if idea.pr_url:
+        inner += f'<div style="font:500 13.5px/1.4 {SANS};margin-top:6px"><a href="{_esc(idea.pr_url)}" style="color:{ACCENT}">See it on GitHub</a></div>'
+    footer = (f'Nothing ships until you press Merge. <a href="{config.BASE_URL}/changes" style="color:{ACCENT};'
+              f'text-decoration:underline">App changes</a>')
+    html = _wrap(subject, _box(inner), footer, "Built and tested; ready for you to merge.")
+    if not send:
+        return subject, html
+    return _send(session, "cos_ready", f"cos-ready:{idea.id}:{idea.head_sha[:8]}", subject, html,
+                 f"{idea.title}\n\n{idea.summary}\n\nMerge: {ideas.url(idea.id, 'merge')}", [])
+
+
 # --- urgent ------------------------------------------------------------------------------------------
 
 
@@ -156,11 +231,16 @@ def evening(session: Session, send: bool = True) -> Newsletter | tuple[str, str]
     words = {1: "One thing needs", 2: "Two things need", 3: "Three things need"}.get(n, f"{n} things need")
     subject = f"{n} decision{'s' if n != 1 else ''} tonight"
     inner = _p(f"{words} you. Everything else is on the Desk.") + "".join(card_html(session, c, stacked=False) for c in rows)
+    inner, idea = _with_idea(session, inner)
     html = _wrap(subject, inner, f"Reply to tell me anything. {_desk_link()}", "; ".join(c.title for c in rows)[:110])
     if not send:
         return subject, html
     text = "\n\n".join(f"{c.title}\n{c.body}" for c in rows)
-    return _send(session, "cos_evening", f"cos-evening:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text, rows)
+    nl = _send(session, "cos_evening", f"cos-evening:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text, rows)
+    if idea is not None:
+        idea.shown_in = nl.id
+        session.commit()
+    return nl
 
 
 # --- Sunday weekly 1:1 --------------------------------------------------------------------------------------
@@ -309,11 +389,14 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
         inner += _section("Running") + _p(run)
     body = _box(inner or _p("A quiet week. Nothing was decided and nothing is waiting."))
     qs = questions(session)
+    idea_block = ""
     for i, q in enumerate(qs):
         lead = (f'<div style="font:400 13px/1.4 {SANS};color:{MUTED};margin:0 0 6px">'
                 f'{"Two questions for you" if len(qs) == 2 else "A question for you"}</div>') if i == 0 else ""
         btns = "".join(_button(a.label, answer_url(q.text, a), j == 0, False) for j, a in enumerate(q.answers[:2]))
         body += _box(lead + _title(q.text, 18) + f'<div style="margin-top:4px">{btns}</div>')
+    idea_block, idea = _with_idea(session, "")
+    body += idea_block
     footer = ""
     if worth:
         sample = ", ".join(c.title for c in worth[:2])
@@ -328,4 +411,8 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     if not send:
         return subject, html
     text = "\n".join([c.title for c in done] + [c.title for c in still] + [label for _, label in dates])
-    return _send(session, "cos_weekly", f"cos-weekly:{datetime.now(config.TZ):%G-W%V}", subject, html, text, [])
+    nl = _send(session, "cos_weekly", f"cos-weekly:{datetime.now(config.TZ):%G-W%V}", subject, html, text, [])
+    if idea is not None:
+        idea.shown_in = nl.id
+        session.commit()
+    return nl

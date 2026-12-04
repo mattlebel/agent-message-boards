@@ -182,3 +182,14 @@ details.how a { color: var(--m-accent); display: block; }
   .dc .brow .b { display: block; padding: 11px 14px; }
   .dc .meta { display: grid; }
 }
+
+/* ---------- App changes ---------- */
+.chg-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 13px 0; border-bottom: 1px solid var(--m-line); }
+.chg-row b { font: 600 1.05rem/1.3 var(--m-head); }
+.chg-row small { display: block; color: var(--m-muted); font-size: 0.8rem; }
+.chg-row .brow { justify-content: flex-end; align-items: center; }
+.stat { display: inline-block; font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--m-line); color: var(--m-muted); white-space: nowrap; text-align: center; }
+.stat.ready { color: var(--m-accent); border-color: var(--m-accent); }
+.stat.building { color: #9a6700; border-color: #d4a72c; }
+.stat.failed { color: var(--m-urgent); border-color: var(--m-urgent); }
+@media (max-width: 640px) { .chg-row { grid-template-columns: minmax(0, 1fr); } .chg-row .brow { justify-content: flex-start; } }

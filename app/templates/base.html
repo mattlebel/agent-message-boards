@@ -37,6 +37,7 @@
       <span class="grp">System</span>
       <a class="item {% if nav == 'settings' %}on{% endif %}" href="/settings">Settings</a>
       <a class="item {% if nav in ('newsletters', 'newsletter', 'inbox') %}on{% endif %}" href="/newsletters">Email log</a>
+      <a class="item {% if nav == 'changes' %}on{% endif %}" href="/changes">App changes {% if desk_counts is defined and desk_counts and desk_counts.ready_changes %}<small>{{ desk_counts.ready_changes }} ready</small>{% endif %}</a>
       {% if cos_mode != 'live' %}<a class="item {% if nav in ('board', 'thread', 'agents', 'agent', 'suggestions', 'travel') %}on{% endif %}" href="/board">Old board</a>{% endif %}
       <div class="foot"><a href="/logout">Sign out</a></div>
     </nav>
