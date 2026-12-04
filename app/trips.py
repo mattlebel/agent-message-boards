@@ -456,6 +456,9 @@ def run_task(session: Session, task_id: int) -> None:
     task.thread_id = thread.id
     task.status, task.finished_at = "done", utcnow()
     session.commit()
+    from app.jobs import _cos
+
+    _cos(session, "task_card", task, trip)
     discussion.respond_to_owner(session, thread.id)
 
 

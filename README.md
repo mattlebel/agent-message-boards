@@ -44,6 +44,8 @@ Everything runs on Render: a web service, Postgres, and a cron job every 15 minu
 
 **Web searches.** On Dec 1, 2026, the eight web-search sources that had never returned a result were removed, BAA and Millrose searches moved to every three days on Haiku, and topics left with no source were paused (resume them from Topics).
 
+**Chief of Staff (in progress, shadow mode).** A rebuild where one leader turns everything into a few cards: urgent (sent right away), decisions (a 7pm email only on days with any) and FYI (Sunday). Each card has buttons (Done, Remind me, Not for me, Less like this) that work from the email, and a subject memory so the same news never comes back unless its facts change. Right now it runs in shadow mode (setting `cos_mode`): cards are made each cycle and stored, nothing is emailed, and the old board and newsletter keep running. Code: `app/cos/`.
+
 **Travel topic.** OMAAT posts need a score of 8 to become a thread, and only score that high when they touch an upcoming trip, a region you watch, a Boston departure, or a deal with real value.
 
 **Topic ideas.** Before the Sunday email goes out, every suggested feed and page is fetched once. Sources that fail or come back empty are dropped, and an idea with no working source isn't sent. Adding an idea fetches its sources right away; any that come back empty are flagged on the Topics page and in the newsletter footer.

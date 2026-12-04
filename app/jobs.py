@@ -38,6 +38,7 @@ def alerts_for_pending(session: Session) -> int:
                 log.exception("alert thread failed")
                 session.rollback()
         newsletter.send_alert(session, item, decision, thread)
+        _cos(session, "urgent_from_alert", item, decision)
         sent += 1
     return sent
 
@@ -48,6 +49,20 @@ def alerts_after_manual_fetch() -> None:
         if got:
             with session_scope() as s:
                 alerts_for_pending(s)
+
+
+def _cos(session: Session, fn: str, *args):
+    """Hand something to the Chief of Staff when it's on. Never lets it break the old pipeline."""
+    from app.cos import leader
+
+    if not leader.active(session):
+        return None
+    try:
+        return getattr(leader, fn)(session, *args)
+    except Exception:
+        log.exception("chief of staff step %s failed", fn)
+        session.rollback()
+        return None
 
 
 def hot(session: Session) -> str:
@@ -89,10 +104,11 @@ def cycle(session: Session) -> str:
     picked = triage.pick_for_discussion(session, n)
     threads = discussion.discuss(session, picked)
     revisited = discussion.revisit(session)
+    cos = _cos(session, "cycle") or ""
     return (
         f"{len(new)} new items, {alerts} alerts, {scored} scored, {filtered} card offers filtered, "
         f"{len(picked)} picked, {race_alerts} race alerts, "
-        f"{len(threads)} threads, {revisited} revisits, spent today ${llm.spent_today():.2f}"
+        f"{len(threads)} threads, {revisited} revisits{'; ' + cos if cos else ''}, spent today ${llm.spent_today():.2f}"
     )
 
 

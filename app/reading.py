@@ -168,6 +168,9 @@ def process(session: Session, row_id: int) -> None:
         row.why_it_matters = summary.why_it_matters
         row.status, row.error = "ready", ""
         session.commit()
+        from app.jobs import _cos
+
+        _cos(session, "reading_card", row)
         if row.discuss and not row.thread_id:
             row.thread_id = _start_discussion(session, row, text).id
             session.commit()
