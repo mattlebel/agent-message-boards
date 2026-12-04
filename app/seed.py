@@ -87,7 +87,6 @@ TOPICS = [
             "newsletter to wirecutter@ the inbox domain."
         ),
         "sources": [
-            {"kind": "page_watch", "name": "Wirecutter deals page", "config": {"url": "https://www.nytimes.com/wirecutter/deals/"}},
             {"kind": "websearch", "name": "Wirecutter deals search", "active": False, "config": {
                 "query": "Wirecutter deals of the day (nytimes.com/wirecutter/deals)", "days": 2}},
         ],
@@ -415,6 +414,15 @@ def _starting_instructions(session: Session) -> str:
     return f"added {len(STARTING_INSTRUCTIONS)} instructions"
 
 
+def _drop_blocked_pages(session: Session) -> str:
+    """The B.A.A. Invitational Mile page and the Wirecutter deals page refuse the server (HTTP 403).
+    Wirecutter now comes in through its deals newsletter, forwarded to the topic's address."""
+    rows = [s for s in session.scalars(select(Source)) if s.name in ("B.A.A. Invitational Mile", "Wirecutter deals page")]
+    for src in rows:
+        session.delete(src)
+    return f"removed {len(rows)} blocked page sources"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -430,6 +438,7 @@ MIGRATIONS = [
     ("2026-11-21-instagram-every-30", _instagram_every_30),
     ("2026-12-01-drop-empty-searches", _drop_empty_searches),
     ("2026-12-04-starting-instructions", _starting_instructions),
+    ("2026-12-04-drop-blocked-pages", _drop_blocked_pages),
 ]
 
 

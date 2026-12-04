@@ -190,7 +190,8 @@ def check(session: Session, proposals: list[_Proposal], material: str) -> list[t
                     "the owner hasn't planned. If a card has a fixable problem, return corrected title/body/"
                     "recommendation. If it can't be fixed, set ok to false.\n\nStanding instructions:\n"
                     + (cards.rules_text(session) or "(none)")),
-            user=f"MATERIAL:\n{material}\n\nDRAFT CARDS:\n{listing}",
+            user=(f"MATERIAL:\n{material}\n\nDRAFT CARDS:\n{listing}\n\nJSON: "
+                  '{"checks": [{"index": 0, "ok": true, "problem": "", "title": "", "body": "", "recommendation": ""}]}'),
             max_tokens=4000, effort="low", schema=_Checks, critical=True, fake=lambda: _Checks(),
         )
         verdicts = {c.index: c for c in res.parsed.checks}

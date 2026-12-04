@@ -226,9 +226,17 @@ def generate(
     messages_api = client().beta.messages
     try:
         if schema is not None and not tools:
-            resp = messages_api.parse(output_format=schema, **kwargs)
-            total_cost = cost_of(model, resp.usage)
-            _record(purpose, model, resp.usage, 0, total_cost)
+            try:
+                resp = messages_api.parse(output_format=schema, **kwargs)
+                total_cost = cost_of(model, resp.usage)
+                _record(purpose, model, resp.usage, 0, total_cost)
+            except Exception as e:
+                # Structured outputs reject some nested schemas ("Schema is too complex"). Ask for plain JSON
+                # instead; the prompts describe the shape, and the parsing below (with a repair pass) handles it.
+                if "too complex" not in str(e).lower():
+                    raise
+                log.warning("%s: schema too complex for structured outputs; asking for plain JSON", purpose)
+                resp, total_cost = _create_with_pause_handling(messages_api, kwargs, purpose, model)
         else:
             resp, total_cost = _create_with_pause_handling(messages_api, kwargs, purpose, model)
     except Exception as e:

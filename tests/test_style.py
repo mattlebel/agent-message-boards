@@ -299,3 +299,31 @@ def test_offline_offers_are_flagged():
         assert any("real-world" in t for t in find_tropes(text)), text
     assert not any("real-world" in t for t in find_tropes("Check the machine locator before you plan a trip."))
     assert not any("real-world" in t for t in find_tropes("You'll have to check the locator first."))
+
+
+def test_schema_too_complex_falls_back_to_plain_json(monkeypatch):
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    from app import config, llm
+
+    class Out(BaseModel):
+        items: list[dict]
+
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=0, cache_creation_input_tokens=0,
+                            server_tool_use=None)
+
+    class Messages:
+        def parse(self, **kw):
+            raise RuntimeError("Error code: 400 - {'message': 'Schema is too complex.'}")
+
+        def create(self, **kw):
+            assert "output_format" not in kw
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"items": [{"a": 1}]}')],
+                                   stop_reason="end_turn", usage=usage)
+
+    monkeypatch.setattr(config, "LLM_FAKE", False)
+    monkeypatch.setattr(llm, "client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=Messages())))
+    res = llm.generate(purpose="t", role="fast", system="s", user="u", schema=Out, critical=True)
+    assert res.parsed.items == [{"a": 1}]
