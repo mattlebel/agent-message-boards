@@ -23,7 +23,7 @@
     {% set s = subjects[c.subject_id] %}
     <div class="wk">
       <span><a class="t" href="#" onclick="return false">{{ c.title }}</a><small>{{ area_label(s.area) or 'Other' }}{% if c.how and c.how.sources %} · {{ c.how.sources[0] | host }}{% endif %}{% if c.body %} · {{ c.body | truncate(140) }}{% endif %}</small></span>
-      <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="less"><button type="submit">Less like this</button></form>
+      <span class="brow" style="gap:14px"><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="done"><button type="submit">Done</button></form><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="less"><button type="submit">Less like this</button></form></span>
     </div>
   {% endfor %}
   </div>

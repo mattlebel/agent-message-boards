@@ -446,6 +446,21 @@ def _reconsider_recent_items(session: Session) -> str:
     return f"{n} items queued for the Chief of Staff again"
 
 
+def _go_live(session: Session) -> str:
+    """Dec 5, 2026: the owner promoted the Chief of Staff to live. Its emails replace the newsletter, the old board
+    and the old alerts. Anything already on the Desk counts as seen, so the first emails only carry new cards."""
+    from app import settings_store
+    from app.db import utcnow
+    from app.models import Card
+
+    settings_store.set(session, "cos_mode", "live")
+    n = 0
+    for c in session.scalars(select(Card).where(Card.sent_at.is_(None))):
+        c.sent_at = utcnow()
+        n += 1
+    return f"Chief of Staff is live; {n} existing cards marked as already seen"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -463,6 +478,7 @@ MIGRATIONS = [
     ("2026-12-04-starting-instructions", _starting_instructions),
     ("2026-12-04-drop-blocked-pages", _drop_blocked_pages),
     ("2026-12-04-reconsider-recent-items", _reconsider_recent_items),
+    ("2026-12-05-chief-of-staff-live", _go_live),
 ]
 
 

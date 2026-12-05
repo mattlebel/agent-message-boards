@@ -66,8 +66,10 @@ Your output is a few cards. Most items deserve no card at all.
 
 A DECISION card is something the owner has to act on soon or lose the chance: register, renew, apply, buy, book,
 reply, or a clear yes/no about a plan they have. It needs a real deadline or a real choice. Typical decisions:
-a targeted card offer that fits a card they hold (add it to the card), a race drawing or registration window in the
-next six weeks for a race they care about, a deadline on something they own.
+an Amex Offer or Chase Offer (a merchant credit like "$200 back at Marriott") from an issuer whose cards they hold,
+especially for brands they use (title it as the offer, with "Check your Amex Offers" in the body and a done_label like
+"Added it"); a race drawing or registration window in the next six weeks for a race they care about; a deadline on
+something they own.
 An FYI card ("worth knowing") needs nothing: news that touches their interests, a good deal they might use, a race
 field announcement, a points sale, a review of a place they watch, a notable video. FYIs sit on the Desk, not in email,
 so be generous: most items that score well and touch their profile deserve an FYI.
@@ -309,6 +311,21 @@ def _urgent_from_alert(session: Session, item: Item, decision) -> Card | None:
     return card
 
 
+def _short_label(label: str, limit: int = 60) -> tuple[str, str]:
+    """'Lottery results emailed. Selected runners must pay by…' -> ('Lottery results emailed', 'Selected runners…').
+    Race research writes long notes into date labels; titles get the first clause, the body gets the rest."""
+    import re
+
+    label = (label or "").strip()
+    m = re.match(r"(.+?)(?:\.\s+|\s+\(|;\s+|$)(.*)", label, re.S)
+    first, rest = (m.group(1).strip(), m.group(2).strip()) if m else (label, "")
+    if len(first) > limit:
+        cut = first[:limit].rsplit(" ", 1)[0]
+        rest = (first[len(cut):].strip() + " " + rest).strip()
+        first = cut + "…"
+    return first.rstrip(".,;:"), rest.lstrip("(").rstrip(")")
+
+
 def race_cards(session: Session) -> list[Card]:
     """Registration windows, draws and cutoffs, at the same moments the race alerts use."""
     from app import races
@@ -326,16 +343,18 @@ def race_cards(session: Session) -> list[Card]:
                 continue
             when = {"today": "today", "day": "tomorrow", "week": f"{d.date:%a %b %-d}"}[which]
             label = d.label or races.KINDS.get(d.kind, "Date")
+            short, rest = _short_label(label)
+            body = " ".join(x for x in (rest, (race.research_notes or "")[:300]) if x).strip()
             card = cards.propose(
                 session, key=cards.subject_key("races", race.name, d.kind, d.date.strftime("%Y-%m-%d")),
-                title=f"{race.name}: {label} {when}", kind="urgent" if which == "today" else "decision", area="races",
-                body=(race.research_notes or "")[:400] + ("" if d.confirmed else " The date is expected, not yet announced."),
+                title=f"{race.name}: {short} {when}", kind="urgent" if which == "today" else "decision", area="races",
+                body=body + ("" if d.confirmed else " The date is expected, not yet announced."),
                 facts={"date": d.date.strftime("%Y-%m-%d"), "stage": which, "confirmed": str(d.confirmed)},
                 actions=[{"verb": "done", "label": "Done"}, {"verb": "snooze", "label": "Remind me tomorrow", "arg": "1d"},
                          {"verb": "mute", "label": "Skip this race"}],
                 how={"why": f"{race.name} is on your Races page ({race.status}).",
-                     "facts": [f"{label}: {d.date:%A %B %-d, %Y}"], "sources": [x for x in (d.url, race.url) if x],
-                     "checks": ["Date from the race's official page" if d.confirmed else "Date is an estimate"]},
+                     "facts": [f"{short}: {d.date:%A %B %-d, %Y}"], "sources": [x for x in (d.url, race.url) if x],
+                     "checks": ["Date from the race's official page" if d.confirmed else "! Not confirmed by the organizer"]},
                 expires_at=d.date + timedelta(days=1),
             )
             if card is not None:
@@ -445,11 +464,12 @@ def cycle(session: Session) -> str:
     woken = cards.wake_snoozed(session)
     expired = cards.expire_old(session)
     session.commit()
+    looked_at = len(candidates(session))
     made = race_cards(session) + trip_cards(session) + item_cards(session)
     if mode(session) == "live":
         from app.cos import emails
 
         emails.deliver_urgent(session)
     counts = {k: sum(1 for c in made if c.kind == k) for k in cards.KINDS}
-    return (f"chief of staff ({mode(session)}): {counts['urgent']} urgent, {counts['decision']} decisions, "
-            f"{counts['fyi']} FYI, {len(woken)} reminders, {expired} expired")
+    return (f"chief of staff ({mode(session)}): looked at {looked_at} items; {counts['urgent']} urgent, "
+            f"{counts['decision']} decisions, {counts['fyi']} FYI, {len(woken)} reminders, {expired} expired")

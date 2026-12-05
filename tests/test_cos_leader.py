@@ -143,3 +143,12 @@ def test_draw_heads_up_and_payment_deadline():
             s.delete(d)
         s.delete(race)
         _wipe_cos(s)
+
+
+def test_short_race_titles():
+    short, rest = leader._short_label("Lottery results emailed. Selected runners must pay by 2026-12-15. Reported by MarathonGuide.")
+    assert short == "Lottery results emailed" and rest.startswith("Selected runners must pay")
+    short, rest = leader._short_label("Payment deadline if selected in the lottery (reported by MarathonGuide, not confirmed)")
+    assert short == "Payment deadline if selected in the lottery" and rest.startswith("reported by")
+    short, _ = leader._short_label("Lottery opens")
+    assert short == "Lottery opens"
