@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import cos_card %}
+{% from "macros.html" import cos_card with context %}
 {% block title %}Desk{% endblock %}
 {% block content %}
 <div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff{% if updated %} · updated {{ updated | et('%-I:%M %p') }}{% endif %}{% if cos_mode == 'shadow' %} · shadow mode: nothing is emailed yet{% endif %}</span></div>
@@ -23,7 +23,7 @@
     {% set s = subjects[c.subject_id] %}
     <div class="wk">
       <span><a class="t" href="#" onclick="return false">{{ c.title }}</a><small>{{ area_label(s.area) or 'Other' }}{% if c.how and c.how.sources %} · {{ c.how.sources[0] | host }}{% endif %}{% if c.body %} · {{ c.body | truncate(140) }}{% endif %}</small></span>
-      <span class="brow" style="gap:14px"><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="done"><button type="submit">Done</button></form><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="less"><button type="submit">Less like this</button></form></span>
+      <span class="brow" style="gap:14px"><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="done"><input type="hidden" name="back" value="{{ here }}"><button type="submit">Done</button></form><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="less"><input type="hidden" name="back" value="{{ here }}"><button type="submit">Less like this</button></form></span>
     </div>
   {% endfor %}
   </div>
@@ -34,7 +34,7 @@
     {% set s = subjects[c.subject_id] %}
     {% if tab == 'snoozed' %}<div class="gh">Back {{ s.snooze_until | et('%a %b %-d') }}</div>{% endif %}
     {{ cos_card(c, s, area_label(s.area), {'urgent': 'Urgent', 'decision': 'Decision', 'fyi': 'Worth knowing'}[c.kind], c.acted_at | et('%b %-d') if c.acted_at else '') }}
-    {% if tab == 'muted' %}<form method="post" action="/cards/{{ c.id }}/act" style="margin:-4px 0 14px"><input type="hidden" name="verb" value="unmute"><button class="linkbtn" type="submit">Unmute this subject</button></form>{% endif %}
+    {% if tab == 'muted' %}<form method="post" action="/cards/{{ c.id }}/act" style="margin:-4px 0 14px"><input type="hidden" name="verb" value="unmute"><input type="hidden" name="back" value="{{ here }}"><button class="linkbtn" type="submit">Unmute this subject</button></form>{% endif %}
   {% endfor %}
 {% endif %}
 {% endblock %}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -76,6 +77,14 @@ def desk(request: Request, tab: str = "open", user=Depends(require_user), sessio
 # --- buttons on the Desk (signed in) -----------------------------------------------------------------
 
 
+def _safe_back(value: str | None) -> str:
+    """A page on this site to return to after a button (never another site)."""
+    v = (value or "").strip()
+    if v.startswith("/") and not v.startswith("//") and not any(ch in v for ch in "\\\r\n"):
+        return v
+    return ""
+
+
 def _start_work(background: BackgroundTasks, card: Card, verb: str, arg: str) -> str | None:
     """'task' and 'more' start something. Returns a page to go to, if the action needs one."""
     if verb == "task" and arg.startswith("trip:"):
@@ -91,7 +100,7 @@ def _start_work(background: BackgroundTasks, card: Card, verb: str, arg: str) ->
 
 @router.post("/cards/{card_id}/act")
 def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: str = Form(...), arg: str = Form(""),
-             user=Depends(require_user), session: Session = Depends(get_session)):
+             back: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
     card = session.get(Card, card_id)
     if card is None or verb not in cards.VERBS:
         raise HTTPException(404)
@@ -100,13 +109,17 @@ def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: 
     goto = _start_work(background, card, verb, arg) if verb in ("task", "more") else None
     if goto:
         return RedirectResponse(goto, status_code=303)
+    back = _safe_back(back)
     if verb in ("mute", "less"):  # the same page an email button opens, with the optional "why"
-        return RedirectResponse(f"/a/{links.make_token(card.id, verb, arg)}/done", status_code=303)
+        token = links.make_token(card.id, verb, arg)
+        return RedirectResponse(f"/a/{token}/done" + (f"?{urlencode({'back': back})}" if back else ""), status_code=303)
     _m().flash(request, message)
     if verb not in ("undo", "unmute"):
         request.session["undo_card"] = card.id
-    back = request.headers.get("referer") or "/"
-    return RedirectResponse(back if back.startswith(str(request.base_url)) or back.startswith("/") else "/", status_code=303)
+    if not back:  # an older page without the field: the browser sends no referrer here, so this is usually "/"
+        ref = request.headers.get("referer") or ""
+        back = ref if ref.startswith(str(request.base_url)) else "/"
+    return RedirectResponse(back, status_code=303)
 
 
 # --- buttons in emails (no sign-in; the signed link is the permission) ---------------------------------
@@ -115,7 +128,8 @@ def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: 
 DEFAULT_REASONS = ["Not my thing", "Bad timing", "Already handled"]
 
 
-def _page(request: Request, **ctx) -> HTMLResponse:
+def _page(request: Request, back: str = "", **ctx) -> HTMLResponse:
+    ctx["back"] = _safe_back(back)  # the Desk tab a signed-in click came from; "Open the Desk" returns there
     return _m().templates.TemplateResponse(request, "action.html", ctx)
 
 
@@ -160,34 +174,35 @@ def action_apply(request: Request, background: BackgroundTasks, token: str, sess
 
 
 @router.get("/a/{token}/done", response_class=HTMLResponse)
-def action_done(request: Request, token: str, session: Session = Depends(get_session)):
+def action_done(request: Request, token: str, back: str = "", session: Session = Depends(get_session)):
     card, verb, arg = _load(session, token)
     if card is None:
         return _page(request, state="invalid", card=None)
     ask = card.status == "acted" and card.action_taken in ("mute", "less") and not card.reason
-    return _page(request, state="done", card=card, token=token, message=cards.confirmation(session, card),
+    return _page(request, back, state="done", card=card, token=token, message=cards.confirmation(session, card),
                  can_undo=card.status == "acted", ask_reason=ask,
                  reasons=(card.how or {}).get("reasons") or DEFAULT_REASONS)
 
 
 @router.post("/a/{token}/undo", response_class=HTMLResponse)
-def action_undo(request: Request, token: str, session: Session = Depends(get_session)):
+def action_undo(request: Request, token: str, back: str = Form(""), session: Session = Depends(get_session)):
     card, verb, arg = _load(session, token)
     if card is None:
         return _page(request, state="invalid", card=None)
     message = cards.apply_action(session, card, "undo")
     session.commit()
-    return _page(request, state="done", card=card, token=token, message=message, can_undo=False, ask_reason=False)
+    return _page(request, back, state="done", card=card, token=token, message=message, can_undo=False, ask_reason=False)
 
 
 @router.post("/a/{token}/reason", response_class=HTMLResponse)
-def action_reason(request: Request, token: str, reason: str = Form(""), session: Session = Depends(get_session)):
+def action_reason(request: Request, token: str, reason: str = Form(""), back: str = Form(""),
+                  session: Session = Depends(get_session)):
     card, verb, arg = _load(session, token)
     if card is None:
         return _page(request, state="invalid", card=None)
     cards.record_reason(session, card, reason)
     session.commit()
-    return _page(request, state="done", card=card, token=token, message=cards.confirmation(session, card),
+    return _page(request, back, state="done", card=card, token=token, message=cards.confirmation(session, card),
                  can_undo=card.status == "acted", ask_reason=False, thanks="Thanks. I'll keep that in mind.")
 
 

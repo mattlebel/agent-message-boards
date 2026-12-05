@@ -130,6 +130,7 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
 
                 cos_ideas.record_view(s, str(ctx["nav"]))
     ctx.setdefault("nav", name.split(".")[0])
+    ctx.setdefault("here", request.url.path + (f"?{request.url.query}" if request.url.query else ""))
     return templates.TemplateResponse(request, name, ctx)
 
 

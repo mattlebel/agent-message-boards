@@ -42,7 +42,7 @@
       <div class="foot"><a href="/logout">Sign out</a></div>
     </nav>
     <main class="content">
-      {% if flash %}<div class="flash-m" role="status"><span>{{ flash }}</span>{% if undo_card %}<form method="post" action="/cards/{{ undo_card }}/act"><input type="hidden" name="verb" value="undo"><button class="linkbtn" type="submit">Undo</button></form>{% endif %}</div>{% endif %}
+      {% if flash %}<div class="flash-m" role="status"><span>{{ flash }}</span>{% if undo_card %}<form method="post" action="/cards/{{ undo_card }}/act"><input type="hidden" name="verb" value="undo"><input type="hidden" name="back" value="{{ here }}"><button class="linkbtn" type="submit">Undo</button></form>{% endif %}</div>{% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

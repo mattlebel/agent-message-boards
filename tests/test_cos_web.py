@@ -67,6 +67,42 @@ def test_desk_tabs_and_buttons():
         _wipe(s)
 
 
+def test_buttons_return_to_their_tab():
+    init_db()
+    client = TestClient(app, follow_redirects=False)
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        fid, did = f.id, d.id
+    worth = client.get("/?tab=worth")
+    assert 'name="back" value="/?tab=worth"' in worth.text  # every button on the tab carries it
+
+    r = client.post(f"/cards/{fid}/act", data={"verb": "done", "back": "/?tab=worth"})
+    assert r.status_code == 303 and r.headers["location"] == "/?tab=worth"
+    page = client.get("/?tab=worth")
+    assert "Undo" in page.text and 'name="back" value="/?tab=worth"' in page.text  # the flash Undo comes back here too
+    r = client.post(f"/cards/{fid}/act", data={"verb": "undo", "back": "/?tab=worth"})
+    assert r.headers["location"] == "/?tab=worth"
+
+    # Less like this opens the "why" page; its Desk link and forms return to the tab
+    r = client.post(f"/cards/{fid}/act", data={"verb": "less", "back": "/?tab=worth"})
+    assert r.headers["location"].endswith("/done?back=%2F%3Ftab%3Dworth")
+    why = client.get(r.headers["location"])
+    assert 'href="/?tab=worth"' in why.text and 'name="back" value="/?tab=worth"' in why.text
+    token = links.make_token(fid, "less", "")
+    thanks = client.post(f"/a/{token}/reason", data={"reason": "Not my thing", "back": "/?tab=worth"})
+    assert 'href="/?tab=worth"' in thanks.text
+
+    # never another site
+    for bad in ("https://example.com/", "//example.com/", "/\\example.com"):
+        r = client.post(f"/cards/{did}/act", data={"verb": "snooze", "arg": "1d", "back": bad})
+        assert r.headers["location"] == "/"
+    email_page = client.get(f"/a/{links.make_token(did, 'snooze', '1d')}/done?back=https://example.com")
+    assert 'href="/"' in email_page.text
+    with session_scope() as s:
+        _wipe(s)
+
+
 def test_email_button_page_needs_a_post():
     init_db()
     client = TestClient(app)

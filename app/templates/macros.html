@@ -22,11 +22,11 @@
     {% if c.status == 'open' %}
     <div class="brow">
       {% for a in c.actions %}
-      <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>
+      <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>
       {% endfor %}
     </div>
     {% elif c.status == 'acted' %}
-    <form method="post" action="/cards/{{ c.id }}/act" class="brow"><input type="hidden" name="verb" value="undo"><span class="muted" style="font-size:.85rem">{{ c.action_taken | action_word }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span><button class="linkbtn" type="submit">Undo</button></form>
+    <form method="post" action="/cards/{{ c.id }}/act" class="brow"><input type="hidden" name="verb" value="undo"><input type="hidden" name="back" value="{{ here }}"><span class="muted" style="font-size:.85rem">{{ c.action_taken | action_word }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span><button class="linkbtn" type="submit">Undo</button></form>
     {% endif %}
   </div>
   {% set how = c.how or {} %}
