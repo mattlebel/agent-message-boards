@@ -269,9 +269,10 @@ def run_hot_quietly() -> None:
                 from app.cos import emails as cos_emails
 
                 cos_emails.deliver_urgent(s)
-            from app.cos import ideas as cos_ideas
+            if settings_store.get(s, "app_ideas"):
+                from app.cos import ideas as cos_ideas
 
-            cos_ideas.sync(s)  # follow App idea builds on GitHub
+                cos_ideas.sync(s)  # follow App idea builds on GitHub
         detail, status = f"{len(new)} new items, {alerts} alerts", "ok"
         if not new and not alerts:
             return

@@ -67,6 +67,7 @@ DEFAULTS: dict[str, Any] = {
     "share_secret": "",  # signs the 24-hour email links; created automatically
     "strava": {},  # OAuth tokens after "Connect Strava" (never shown or exported)
     "strava_summary": "",  # recent training, refreshed each cycle
+    "app_ideas": False,  # archived Dec 5, 2026: App ideas in emails + GitHub builds (code kept; set True to revive)
     "cos_mode": "shadow",  # Chief of Staff: off, shadow (cards on the Desk only, no email) or live
     "ops_alerts": {},  # {job: last time a failure email went out}
 }

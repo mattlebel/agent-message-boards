@@ -124,7 +124,8 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
         with session_scope() as s:
             ctx.setdefault("cos_mode", settings_store.get(s, "cos_mode"))
             ctx.setdefault("desk_counts", cos_web.desk_counts(s))
-            if ctx.get("nav"):
+            ctx.setdefault("app_ideas_on", bool(settings_store.get(s, "app_ideas")))
+            if ctx.get("nav") and ctx["app_ideas_on"]:
                 from app.cos import ideas as cos_ideas
 
                 cos_ideas.record_view(s, str(ctx["nav"]))

@@ -146,9 +146,12 @@ def idea_html(idea) -> str:
 
 
 def _with_idea(session: Session, inner: str, newsletter_id_hint: int | None = None):
-    """Append this email's app idea (if one can be written). Returns (inner, idea)."""
+    """Append this email's app idea (if App ideas is on and one can be written). Returns (inner, idea)."""
+    from app import settings_store
     from app.cos import ideas
 
+    if not settings_store.get(session, "app_ideas"):
+        return inner, None
     idea = ideas.for_email(session)
     return (inner + idea_html(idea), idea) if idea is not None else (inner, None)
 
