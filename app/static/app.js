@@ -153,3 +153,10 @@ document.addEventListener("click", (ev) => {
     if (!d.contains(ev.target)) d.removeAttribute("open");
   });
 });
+
+// ⋯ menus: one open at a time; a click elsewhere or Escape closes them.
+(function () {
+  const close = (except) => document.querySelectorAll("details.dots[open]").forEach((d) => { if (d !== except) d.open = false; });
+  document.addEventListener("click", (ev) => close(ev.target.closest("details.dots")));
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") close(null); });
+})();

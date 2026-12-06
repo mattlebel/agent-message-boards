@@ -29,7 +29,7 @@ DEFAULT_ACTIONS = {
                  {"verb": "mute", "label": "Not for me"}],
     "fyi": [{"verb": "done", "label": "Thanks"}, {"verb": "less", "label": "Less like this"}],
 }
-VERBS = {"done", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
+VERBS = {"done", "dismiss", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
 
 
 def subject_key(*parts: str) -> str:
@@ -141,6 +141,9 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
     if verb == "done":
         subj.state = "done"
         return "Done."
+    if verb == "dismiss":  # cleared, not interested; never listed as done
+        subj.state = "done"
+        return "Dismissed."
     if verb == "snooze":
         subj.state, subj.snooze_until = "snoozed", snooze_until(arg, now)
         return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
@@ -160,7 +163,7 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
 
 AREA_LABELS = {"inciardi": "Inciardi", "races": "Races", "running": "Running", "trips": "Trips", "travel": "Travel",
                "wallet": "Wallet", "deals": "Deals", "reading": "Reading list", "youtube": "YouTube", "other": ""}
-ACTION_WORDS = {"done": "Done", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
+ACTION_WORDS = {"done": "Done", "dismiss": "Dismissed", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
                 "more": "Looking into it", "task": "Task started"}
 
 
@@ -172,7 +175,7 @@ def confirmation(session: Session, card: Card) -> str:
         return "It's back on your desk."
     if verb == "snooze" and subj.snooze_until:
         return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
-    return {"done": "Done.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
+    return {"done": "Done.", "dismiss": "Dismissed.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
             "more": "On it. You'll get a card when it's ready.", "task": "On it."}.get(verb, "Done.")
 
 

@@ -65,7 +65,7 @@ def handle(session: Session, row, text: str) -> str:
     valid = {c.id: c for c in candidates}
     done = []
     for a in reading.actions:
-        if a.card_id in valid and a.verb in ("done", "snooze", "mute", "less") and valid[a.card_id].status == "open":
+        if a.card_id in valid and a.verb in ("done", "dismiss", "snooze", "mute", "less") and valid[a.card_id].status == "open":
             done.append(cards.apply_action(session, valid[a.card_id], a.verb, a.arg))
     if reading.instruction.strip():
         session.add(Instruction(text=reading.instruction.strip()[:500], area=reading.area or "other", source="manual"))

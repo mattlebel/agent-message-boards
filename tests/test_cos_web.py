@@ -103,6 +103,30 @@ def test_buttons_return_to_their_tab():
         _wipe(s)
 
 
+def test_dismiss_is_not_done():
+    from app.cos import leader
+
+    init_db()
+    client = TestClient(app, follow_redirects=False)
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        fid, did = f.id, d.id
+    assert "Dismiss" in client.get("/?tab=worth").text and "Dismiss" in client.get("/").text  # in the ⋯ menus
+    r = client.post(f"/cards/{fid}/act", data={"verb": "dismiss", "back": "/?tab=worth"})
+    assert r.headers["location"] == "/?tab=worth"
+    assert "Dismissed." in client.get("/?tab=worth").text
+    client.post(f"/cards/{did}/act", data={"verb": "done"})
+    done_tab = client.get("/?tab=done").text
+    assert "Chicago 2027" in done_tab and "Brooklyn Half" not in done_tab
+    with session_scope() as s:
+        assert s.get(Card, fid).status == "acted" and s.get(Card, fid).action_taken == "dismiss"
+        assert "[dismissed]: Brooklyn Half" in leader.subjects_context(s)
+        subject, html = emails.weekly(s, send=False)
+        assert "Chicago 2027" in html and "Brooklyn Half" not in html  # not in "Done this week"
+        _wipe(s)
+
+
 def test_email_button_page_needs_a_post():
     init_db()
     client = TestClient(app)

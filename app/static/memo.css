@@ -193,3 +193,25 @@ details.how a { color: var(--m-accent); display: block; }
 .stat.building { color: #9a6700; border-color: #d4a72c; }
 .stat.failed { color: var(--m-urgent); border-color: var(--m-urgent); }
 @media (max-width: 640px) { .chg-row { grid-template-columns: minmax(0, 1fr); } .chg-row .brow { justify-content: flex-start; } }
+
+/* ⋯ menu: Dismiss and other secondary actions */
+details.dots { position: relative; display: inline-block; margin: 0 0 0 auto; padding: 0; border: 0; }
+details.dots > summary { list-style: none; cursor: pointer; margin: 0; padding: 5px 11px; border: 1px solid var(--m-line); border-radius: 4px;
+  font: 700 1rem/1.15 var(--m-body); letter-spacing: .08em; color: var(--m-muted); background: var(--m-bg); user-select: none; }
+details.dots > summary::-webkit-details-marker { display: none; }
+details.dots > summary::after { content: none; display: none; }
+details.dots > summary:hover, details.dots[open] > summary { border-color: var(--m-muted); color: var(--m-ink); }
+details.dots[open] > summary { margin-bottom: 0; }
+.dots-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; width: 230px; max-width: calc(100vw - 40px);
+  display: grid; padding: 4px; background: var(--m-bg); border: 1px solid var(--m-line); border-radius: 6px; box-shadow: 0 8px 22px rgba(0, 0, 0, .12); }
+.dots-menu form { margin: 0; }
+.dots-menu button, .wk .dots-menu button { display: block; width: 100%; margin: 0; padding: 9px 11px; text-align: left; background: none; border: 0;
+  border-radius: 4px; font: 600 0.9rem/1.25 var(--m-body); color: var(--m-ink); text-decoration: none; cursor: pointer; }
+.dots-menu button:hover, .dots-menu button:focus-visible { background: var(--m-canvas); }
+.dots-menu small { display: block; margin-top: 2px; font-weight: 400; font-size: 0.78rem; color: var(--m-muted); }
+.wk details.dots > summary { padding: 1px 8px; font-size: 0.9rem; }
+.wk .brow { align-items: center; }
+@media (max-width: 560px) {
+  .dc .meta { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+  .dc .meta > details.dots { justify-self: end; margin: 0; }
+}

@@ -52,7 +52,9 @@ def subjects_context(session: Session, limit: int = 60) -> str:
     rows = list(session.scalars(select(Subject).order_by(Subject.updated_at.desc()).limit(limit)))
     if not rows:
         return "(none yet)"
-    return "\n".join(f"- {s.key} [{s.state}]: {s.title}" for s in rows)
+    ids = [s.last_card_id for s in rows if s.state == "done" and s.last_card_id]
+    dismissed = set(session.scalars(select(Card.id).where(Card.id.in_(ids or [0]), Card.action_taken == "dismiss")))
+    return "\n".join(f"- {s.key} [{'dismissed' if s.last_card_id in dismissed else s.state}]: {s.title}" for s in rows)
 
 
 def system_prompt(session: Session) -> str:
@@ -93,7 +95,8 @@ Never mention your rules or instructions in any card text.
 (e.g. "No Marriott stays coming", "Already added it", "Not my thing").
 
 Subjects: each card is about one subject (area + a short stable name, e.g. "races" + "nyrr renewal 2026").
-If a subject below already covers it, reuse that exact name. Put the facts that matter in "facts" (deadline, price,
+If a subject below already covers it, reuse that exact name. [dismissed] means the owner cleared it as not
+interesting: don't card it again, and give similar items less weight. Put the facts that matter in "facts" (deadline, price,
 location, dates); a subject only comes back to the owner when those facts change.
 
 About the owner:
@@ -148,6 +151,9 @@ class _Checks(llm.Lenient):
     checks: list[_Check] = Field(default_factory=list)
 
 
+CANDIDATE_FLOOR = 4  # score out of 10; below the old thread bar, so offers and posts that scored 4-6 still get a look
+
+
 def candidates(session: Session, limit: int = 60) -> list[Item]:
     """Scored items from the last 3 days the chief of staff hasn't looked at yet."""
     from app.triage import threshold_for
@@ -163,7 +169,7 @@ def candidates(session: Session, limit: int = 60) -> list[Item]:
     for it in rows:
         if (it.extra or {}).get("cos_seen"):
             continue
-        if it.score < threshold_for(session, it.topic) - 1:  # a bit below the old thread bar
+        if it.score < min(threshold_for(session, it.topic) - 1, CANDIDATE_FLOOR):  # the leader sorts the rest
             continue
         out.append(it)
     return out[:limit]

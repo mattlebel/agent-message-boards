@@ -348,6 +348,7 @@ def _section(label: str) -> str:
 
 def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     from app import races, trips
+    from app.cos import leader
 
     now = utcnow()
     week = now - timedelta(days=7)
@@ -360,7 +361,7 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
 
     dates: list[tuple[datetime, str]] = []
     for race, d in races.upcoming_dates(session, 8):
-        dates.append((d.date, f"{race.name}: {d.label}" + ("" if d.confirmed else " (expected)")))
+        dates.append((d.date, f"{race.name}: {leader._short_label(d.label)[0]}" + ("" if d.confirmed else " (expected)")))
     for t in trips.upcoming(session, within_days=7):
         if t.start_date:
             dates.append((t.start_date, f"{t.name} starts"))

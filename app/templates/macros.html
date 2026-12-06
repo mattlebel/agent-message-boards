@@ -1,3 +1,11 @@
+{% macro dots(c, items) -%}
+<details class="dots"><summary aria-label="More actions" title="More">⋯</summary>
+  <div class="dots-menu" role="menu">
+    {% for verb, label, hint in items %}<form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ verb }}"><input type="hidden" name="back" value="{{ here }}"><button type="submit" role="menuitem">{{ label }}{% if hint %}<small>{{ hint }}</small>{% endif %}</button></form>{% endfor %}
+  </div>
+</details>
+{%- endmacro %}
+
 {% macro avatar(agent, size='') -%}
 {% if agent %}<span class="avatar {{ size }}" style="background: {{ agent.color }}" title="@{{ agent.handle }}">{{ agent.emoji }}</span>
 {%- else %}<span class="avatar owner {{ size }}" title="You">You</span>{% endif %}
@@ -25,6 +33,7 @@
       <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>
       {% endfor %}
     </div>
+    {{ dots(c, [("dismiss", "Dismiss", "Not interested. Won't count as done.")]) }}
     {% elif c.status == 'acted' %}
     <form method="post" action="/cards/{{ c.id }}/act" class="brow"><input type="hidden" name="verb" value="undo"><input type="hidden" name="back" value="{{ here }}"><span class="muted" style="font-size:.85rem">{{ c.action_taken | action_word }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span><button class="linkbtn" type="submit">Undo</button></form>
     {% endif %}
