@@ -134,13 +134,13 @@ def test_archived_by_default(monkeypatch):
         _wipe(s)
         assert settings_store.get(s, "app_ideas") is False
         cards.propose(s, key="test-archive:x", title="A decision", kind="decision", area="races")
-        subject, html = emails.evening(s, send=False)
+        subject, html = emails.daily(s, send=False)
         assert "App idea" not in html
         assert not list(s.scalars(select(AppIdea)))  # nothing was written or offered
     assert "App changes" not in client.get("/").text  # hidden from the sidebar
     with session_scope() as s:
         settings_store.set(s, "app_ideas", True)
-        subject, html = emails.evening(s, send=False)
+        subject, html = emails.daily(s, send=False)
         assert "App idea" in html
         settings_store.set(s, "app_ideas", False)
         from app.models import Card, Subject

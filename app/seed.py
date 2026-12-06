@@ -461,6 +461,20 @@ def _go_live(session: Session) -> str:
     return f"Chief of Staff is live; {n} existing cards marked as already seen"
 
 
+def _daily_note_done(session: Session) -> str:
+    """Dec 6, 2026: the owner's reply "send me these daily" was saved as an instruction, which can't schedule
+    anything. The daily 1:1 now does it, so the note is switched off (kept, so it can be turned back on)."""
+    from sqlalchemy import func, select
+
+    from app.models import Instruction
+
+    n = 0
+    for rule in session.scalars(select(Instruction).where(func.lower(Instruction.text).like("send me these emails daily%"))):
+        rule.active = False
+        n += 1
+    return f"{n} note(s) switched off"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -479,6 +493,7 @@ MIGRATIONS = [
     ("2026-12-04-drop-blocked-pages", _drop_blocked_pages),
     ("2026-12-04-reconsider-recent-items", _reconsider_recent_items),
     ("2026-12-05-chief-of-staff-live", _go_live),
+    ("2026-12-06-daily-note-done", _daily_note_done),
 ]
 
 

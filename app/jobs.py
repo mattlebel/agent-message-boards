@@ -123,11 +123,11 @@ def cycle(session: Session) -> str:
     )
 
 
-def cos_evening(session: Session) -> str:
+def cos_daily(session: Session) -> str:
     from app.cos import emails as cos_emails
 
-    nl = cos_emails.evening(session)
-    return f"evening decisions: {nl.subject}" if nl else "no decisions tonight; nothing sent"
+    nl = cos_emails.daily(session)
+    return f"daily 1:1 sent ({nl.id}): {nl.subject}"
 
 
 def cos_weekly(session: Session) -> str:
@@ -244,10 +244,10 @@ def tick(now: datetime | None = None) -> None:
             if deliver - timedelta(minutes=20) <= now < deliver + timedelta(hours=3):
                 run_job("newsletter", send_daily, slot, deliver, key=f"newsletter:{day}:{slot}")
 
-        if live:
-            evening_at = _at(now, sched["newsletter_pm"])
-            if evening_at <= now < evening_at + timedelta(hours=3):
-                run_job("cos_evening", cos_evening, key=f"cos-evening:{day}")
+        if live and now.weekday() != int(sched["weekly_weekday"]):  # Sunday has the weekly 1:1 instead
+            daily_at = _at(now, sched["newsletter_pm"])
+            if daily_at <= now < daily_at + timedelta(hours=3):
+                run_job("cos_daily", cos_daily, key=f"cos-daily:{day}")
 
         weekly_at = _at(now, sched["weekly_time"])
         if now.weekday() == int(sched["weekly_weekday"]) and weekly_at <= now < weekly_at + timedelta(hours=6):

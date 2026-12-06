@@ -161,9 +161,9 @@ def test_emails_render_and_send(monkeypatch):
         subject, html, kw = sent[-1]
         assert subject.startswith("Inciardi's holiday shop") and "/a/" in html and kw["reply_to"].startswith("ask@")
         assert emails.deliver_urgent(s) == 0
-        nl = emails.evening(s)
-        assert nl.subject == "1 decision tonight" and d.sent_at is not None and "One thing needs you" in sent[-1][1]
-        assert emails.evening(s) is None  # nothing new: no email
+        nl = emails.daily(s)
+        assert nl.subject.startswith("Our daily 1:1 · ") and d.sent_at is not None and "Chicago 2027" in sent[-1][1]
+        assert "/q/" in sent[-1][1] and "/a/" in sent[-1][1]
         settings_store.set(s, "strava_summary", "Training from Strava:\n- This week so far (Mon Nov 30-Thu Dec 3): 6.8 mi over 2 runs.\n"
                                                 "- Last week (Mon Nov 23-Sun Nov 29): 8.7 mi over 2 runs.\n- The 4 weeks before that averaged 13.1 mi/week.")
         cards.apply_action(s, d, "done")
@@ -172,6 +172,37 @@ def test_emails_render_and_send(monkeypatch):
         assert weekly.subject == "Our weekly 1:1" and "Done this week" in html and "Chicago 2027" in html
         assert "6.8 mi over 2 runs" in html and "/q/" in html and "worth knowing" in html
         settings_store.set(s, "strava_summary", "")
+        _wipe(s)
+
+
+def test_daily_one_on_one(monkeypatch):
+    init_db()
+    sent, prompts = [], []
+    monkeypatch.setattr(emailer, "send", lambda to, subject, html, text="", scheduled_at="", **kw: sent.append((subject, html)) or "id")
+    real = llm.generate
+
+    def spy(**kw):
+        if kw.get("purpose") == "cos_questions":
+            prompts.append(kw["user"])
+        return real(**kw)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    with session_scope() as s:
+        _wipe(s)
+        settings_store.set(s, "cos_recent_questions", [{"q": "Are you running Boston 2027?", "d": "2026-12-05"}])
+        u, d, f = _seed(s)
+        cards.apply_action(s, f, "snooze", "2d")  # a reminder (a datetime) among the race dates (dates)
+        nl = emails.daily(s)
+        subject, html = sent[-1]
+        assert subject.startswith("Our daily 1:1 · ") and nl.kind == "cos_daily"
+        assert "Decisions" in html and "Chicago 2027" in html and d.sent_at is not None
+        assert "Tomorrow and next" in html and "Reminder: Brooklyn Half 2027" in html
+        assert "three questions" in prompts[-1] and "What came in today" in prompts[-1]
+        assert "Are you running Boston 2027?" in prompts[-1]  # told not to repeat it
+        assert len(settings_store.get(s, "cos_recent_questions")) == 2  # the fake writes one question
+        again_subject, again = emails.daily(s, send=False)
+        assert "Still open" not in again and "Chicago 2027" in again  # already emailed: a one-line row now
+        settings_store.set(s, "cos_recent_questions", [])
         _wipe(s)
 
 
@@ -202,7 +233,7 @@ def test_live_mode_schedule(monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "cycle", lambda s: calls.append("cycle") or "ok")
     monkeypatch.setattr(jobs, "send_daily", lambda s, slot, at=None: calls.append(f"nl:{slot}") or "ok")
-    monkeypatch.setattr(jobs, "cos_evening", lambda s: calls.append("cos_evening") or "ok")
+    monkeypatch.setattr(jobs, "cos_daily", lambda s: calls.append("cos_daily") or "ok")
     monkeypatch.setattr(jobs, "cos_weekly", lambda s: calls.append("cos_weekly") or "ok")
     monkeypatch.setattr(jobs, "weekly", lambda s: calls.append("weekly") or "ok")
     monkeypatch.setattr(jobs, "run_hot_quietly", lambda: None)
@@ -214,8 +245,10 @@ def test_live_mode_schedule(monkeypatch):
         settings_store.set(s, "cos_mode", "live")
     tz = config.TZ
     jobs.tick(datetime(2026, 12, 6, 15, 5, tzinfo=tz))  # Sunday 3pm: the 1:1, not topic ideas
-    jobs.tick(datetime(2026, 12, 6, 19, 5, tzinfo=tz))  # 7pm: decisions email, not the newsletter
-    assert "cos_weekly" in calls and "cos_evening" in calls and "weekly" not in calls and "nl:pm" not in calls
+    jobs.tick(datetime(2026, 12, 6, 19, 5, tzinfo=tz))  # Sunday 7pm: no daily, the weekly covered today
+    assert "cos_weekly" in calls and "cos_daily" not in calls and "weekly" not in calls and "nl:pm" not in calls
+    jobs.tick(datetime(2026, 12, 7, 19, 5, tzinfo=tz))  # Monday 7pm: the daily 1:1, not the newsletter
+    assert "cos_daily" in calls and "nl:pm" not in calls
     with session_scope() as s:
         settings_store.set(s, "cos_mode", "shadow")
         for r in s.scalars(select(JobRun)):

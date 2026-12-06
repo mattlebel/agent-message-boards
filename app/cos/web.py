@@ -259,8 +259,8 @@ def cos_preview(request: Request, which: str, user=Depends(require_user), sessio
     from app import emailer
     from app.cos import emails
 
-    if which == "evening":
-        made = emails.evening(session, send=False)
+    if which == "daily":
+        made = emails.daily(session, send=False)
     elif which == "weekly":
         made = emails.weekly(session, send=False)
     else:
