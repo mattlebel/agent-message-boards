@@ -1,4 +1,4 @@
-"""Tell the owner when a scheduled job keeps failing, and export the board's setup as a backup."""
+"""Tell the owner when a scheduled job keeps failing, and export the app's setup as a backup."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from app import config, emailer, settings_store
 from app.db import utcnow
-from app.models import (Agent, JobRun, Race, RaceDate, ReadingItem, Setting, Source, Topic, Trip, TripItem,
-                        WalletCard, YoutubeChannel)
+from app.models import (Instruction, JobRun, Race, RaceDate, ReadingItem, Setting, Source, Topic, Trip, TripItem,
+                        TripStop, WalletCard, YoutubeChannel)
 
 log = logging.getLogger(__name__)
 
@@ -65,17 +65,18 @@ def _row(obj, skip: tuple[str, ...] = ()) -> dict:
 
 
 def backup(session: Session) -> dict:
-    """Everything you set up by hand (topics, sources, personas, settings, wallet, trips, races, reading
-    list, YouTube channels), as JSON. Fetched items, posts and newsletters aren't included; Render's
+    """Everything you set up by hand (topics, sources, settings, standing instructions, wallet, trips, races,
+    reading list, YouTube channels), as JSON. Fetched items, cards and sent emails aren't included; Render's
     database backups cover those."""
     return {
         "exported_at": utcnow().isoformat() + "Z",
         "settings": {s.key: s.value for s in session.scalars(select(Setting)) if s.key not in PRIVATE_SETTINGS},
         "topics": [_row(t) for t in session.scalars(select(Topic))],
         "sources": [_row(s, skip=("state",)) for s in session.scalars(select(Source))],
-        "agents": [_row(a) for a in session.scalars(select(Agent))],
+        "instructions": [_row(i) for i in session.scalars(select(Instruction))],
         "wallet_cards": [_row(c) for c in session.scalars(select(WalletCard))],
         "trips": [_row(t) for t in session.scalars(select(Trip))],
+        "trip_stops": [_row(t) for t in session.scalars(select(TripStop))],
         "trip_items": [_row(i) for i in session.scalars(select(TripItem))],
         "races": [_row(r) for r in session.scalars(select(Race))],
         "race_dates": [_row(d) for d in session.scalars(select(RaceDate))],

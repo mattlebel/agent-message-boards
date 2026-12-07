@@ -47,9 +47,6 @@ EBAY_CLIENT_ID = _env("EBAY_CLIENT_ID")
 EBAY_CLIENT_SECRET = _env("EBAY_CLIENT_SECRET")
 STRAVA_CLIENT_ID = _env("STRAVA_CLIENT_ID")
 STRAVA_CLIENT_SECRET = _env("STRAVA_CLIENT_SECRET")
-# App ideas: the app opens issues, follows Claude Code's pull requests and merges them with this token.
-GITHUB_TOKEN = _env("GITHUB_TOKEN")
-GITHUB_REPO = _env("GITHUB_REPO", "mattlebel/agent-message-boards")
 
 TZ = ZoneInfo(_env("TIMEZONE", "America/New_York"))
 

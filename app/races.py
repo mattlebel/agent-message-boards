@@ -2,13 +2,12 @@
 
 Each race is researched with web search (official race sites first) when added, then every two weeks,
 or every three days while one of its dates is within a month. Dates you add by hand are never replaced.
-Alert emails go out a week before and the day before a registration window closes, and on the day a
-window opens or a draw happens. The newsletter gets the dates that are coming up.
+The Chief of Staff turns the dates into cards (leader.race_cards): a week before and the day before a
+registration window closes, and on the day a window opens or a draw happens.
 """
 
 from __future__ import annotations
 
-import html as html_lib
 import logging
 from datetime import datetime, timedelta
 
@@ -16,9 +15,9 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, emailer, llm, settings_store
+from app import config, llm
 from app.db import utcnow
-from app.models import Newsletter, Race, RaceDate
+from app.models import Race, RaceDate
 
 log = logging.getLogger(__name__)
 
@@ -179,66 +178,6 @@ def research_due_races(session: Session) -> int:
 
 
 # --- alerts -----------------------------------------------------------------------------
-
-
-def due_alerts(session: Session) -> list[tuple[Race, RaceDate, str]]:
-    """(race, date, which) for alerts that should go out now and haven't."""
-    out = []
-    for race, d in upcoming_dates(session, 8):
-        days = (d.date - today()).days
-        sent = set(filter(None, d.alerted.split(",")))
-        for which in ALERTS.get(d.kind, ()):
-            due = {"today": days == 0, "day": days == 1, "week": 2 <= days <= 7}[which]
-            if due and which not in sent:
-                out.append((race, d, which))
-    return out
-
-
-def _alert_subject(race: Race, d: RaceDate, which: str) -> str:
-    when = {"today": "today", "day": "tomorrow", "week": f"{d.date:%a %b %-d}"}[which]
-    return f"🏃 {race.name}: {d.label or KINDS.get(d.kind, 'date')} {when}"[:150]
-
-
-def send_alerts(session: Session) -> int:
-    sent = 0
-    name = settings_store.get(session, "newsletter_name")
-    for race, d, which in due_alerts(session):
-        subject = _alert_subject(race, d, which)
-        rows = [("Date", f"{d.date:%A %B %-d, %Y}" + ("" if d.confirmed else " (expected, not yet announced)")),
-                ("Race", race.name + (f", {race.race_date:%B %-d, %Y}" if race.race_date else "")),
-                ("How entry works", race.research_notes), ("Your notes", race.notes)]
-        link = d.url or race.url
-        body = "".join(f"<p><b>{html_lib.escape(k)}:</b> {html_lib.escape(v)}</p>" for k, v in rows if v)
-        if link:
-            body += f'<p><a href="{html_lib.escape(link)}">Official page</a></p>'
-        body += f'<p><a href="{config.BASE_URL}/races">All your races</a></p>'
-        html = emailer.wrap(subject, body, f"{name} · Races", emailer.footer())
-        nl = Newsletter(kind="alert", subject=subject, html=html,
-                        markdown="\n".join(f"{k}: {v}" for k, v in rows if v) + (f"\n{link}" if link else ""))
-        session.add(nl)
-        session.flush()
-        from app.newsletter import send_newsletter
-
-        send_newsletter(session, nl)
-        d.alerted = ",".join(sorted(set(filter(None, d.alerted.split(","))) | {which}))
-        session.commit()
-        sent += 1
-    return sent
-
-
-# --- newsletter ---------------------------------------------------------------------------
-
-
-def for_newsletter(session: Session, morning: bool) -> list[tuple[Race, RaceDate]]:
-    return upcoming_dates(session, 7 if morning else 45)
-
-
-def newsletter_material(rows: list[tuple[Race, RaceDate]]) -> str:
-    return "\n".join(
-        f"- {d.date:%a %b %-d} ({countdown(d.date)}): {race.name}: {d.label or KINDS.get(d.kind)}"
-        + ("" if d.confirmed else " [expected, not announced]") + (f" ({d.url or race.url})" if d.url or race.url else "")
-        for race, d in rows
-    )
 
 
 def seed_defaults(session: Session) -> int:

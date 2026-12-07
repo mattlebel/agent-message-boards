@@ -5,10 +5,10 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app import settings_store, config, discussion, jobs, newsletter, personas, suggestions, triage
+from app import config, jobs, settings_store, triage
 from app.db import init_db, session_scope
 from app.main import app
-from app.models import Agent, Feedback, InboundEmail, Item, JobRun, Newsletter, Post, Thread, Topic, TopicSuggestion
+from app.models import InboundEmail, Item, JobRun, Newsletter, Setting, Topic
 from app.seed import seed
 from app.sources.base import dedupe_key
 
@@ -22,71 +22,39 @@ def _items(s, n_per_topic=3):
 
 
 def test_full_flow():
+    from app.cos import leader
+
     init_db()
     with session_scope() as s:
         assert seed(s)
         assert s.scalar(select(func.count(Topic.id))) == 8
-        personas.bootstrap(s)
-        agents = list(s.scalars(select(Agent)))
-        assert len(agents) == 4
         _items(s)
         assert triage.triage(s) > 0
-        for it in s.scalars(select(Item).where(Item.status == "scored")):
-            it.score = 8.0  # fake triage scores are random; make every item thread-worthy
-        picked = triage.pick_for_discussion(s, 5)
-        assert len(picked) == 5
-        assert len({i.topic_id for i in picked}) >= 3  # spread across topics
-        threads = discussion.discuss(s, picked)
-        assert len(threads) == 5
-        assert all(len(t.posts) >= 1 for t in threads)
-        assert discussion.revisit(s) == 0  # nothing waiting on an answer from the agents
-        nl = newsletter.build_daily(s, "am")
-        assert nl is not None and "Things happened" in nl.markdown and "<html>" in nl.html
-        newsletter.send_newsletter(s, nl)  # no API key: no-op but marks sent
-        rows = suggestions.generate(s)
-        assert rows
-        topic = suggestions.add_from_suggestion(s, rows[0])
-        assert topic.sources
+        assert leader.cycle(s).startswith("chief of staff: looked at")
+        s.add(Newsletter(kind="cos_daily", subject="Our daily 1:1", html="<p>hi</p>"))
 
     client = TestClient(app)
-    for path in ["/", "/topics", "/agents", "/newsletters", "/suggestions", "/inbox", "/youtube", "/settings",
-                 "/login", "/healthz"]:
+    for path in ["/", "/topics", "/newsletters", "/inbox", "/youtube", "/settings", "/reading", "/trips", "/races",
+                 "/wallet", "/instructions", "/profile", "/login", "/healthz"]:
         r = client.get(path)
         assert r.status_code == 200, path
+    for gone in ["/board", "/agents", "/suggestions", "/changes", "/t/1", "/settings/old-board-archive.zip"]:
+        assert client.get(gone, follow_redirects=False).status_code == 404, gone
+    assert client.post("/cos/mode", data={"mode": "live"}, follow_redirects=False).status_code in (404, 405)
 
     with session_scope() as s:
-        thread = s.scalar(select(Thread).limit(1))
-        before = len(thread.posts)
         topic_page = s.scalar(select(Topic).limit(1))
-        agent = s.scalar(select(Agent).limit(1))
-        agent_post = s.scalar(select(Post).where(Post.agent_id.is_not(None)).limit(1))
-        nl_id = s.scalar(select(Newsletter.id).limit(1))
-    assert client.get(f"/t/{thread.id}").status_code == 200
+        nl_id = s.scalar(select(Newsletter.id).where(Newsletter.subject == "Our daily 1:1").order_by(Newsletter.id.desc()).limit(1))
     assert client.get(f"/topics/{topic_page.id}").status_code == 200
-    assert client.get(f"/agents/{agent.handle}").status_code == 200
-    assert client.get(f"/newsletters/{nl_id}").status_code == 200
-
-    # Thumbs: recorded immediately, then an optional comment.
-    r = client.post("/api/feedback", json={"post_id": agent_post.id, "value": 1})
-    assert r.status_code == 200
-    fid = r.json()["id"]
-    assert client.post(f"/api/feedback/{fid}/comment", json={"comment": "more race tips"}).status_code == 200
-    with session_scope() as s:
-        fb = s.get(Feedback, fid)
-        assert fb.value == 1 and fb.comment == "more race tips"
-        a = s.get(Agent, agent_post.agent_id)
-        assert "more race tips" in discussion.steering_for(s, a)
-
-    # Owner replies; agents answer in the background task.
-    r = client.post(f"/t/{thread.id}/reply", data={"body": "What do you all think?"}, follow_redirects=False)
-    assert r.status_code == 303
-    with session_scope() as s:
-        assert len(s.get(Thread, thread.id).posts) >= before + 2
+    page = client.get(f"/newsletters/{nl_id}").text
+    assert "Our daily 1:1" in page and "Threads:" not in page
 
     # New topic via the form.
     r = client.post("/topics", data={"name": "Track miles", "description": "Mile races", "priority": 4},
                     follow_redirects=False)
     assert r.status_code == 303
+    with session_scope() as s:
+        assert s.scalar(select(Topic).where(Topic.slug == "track-miles")) is not None
 
     # Add a source via the form.
     r = client.post(f"/topics/{topic_page.id}/sources",
@@ -107,24 +75,62 @@ def test_full_flow():
         assert s.get(Topic, em.topic_id).slug == "wirecutter"
         assert em.items_created == 1
 
-    # One-click suggestion add.
-    with session_scope() as s:
-        assert suggestions.generate(s) == []  # already-added topics aren't suggested again
-        s.add(TopicSuggestion(batch_key="x", name="Cycling", slug="cycling", token="tok123",
-                              sources=[{"kind": "websearch", "name": "x", "config": {"query": "x"}}]))
-        token = "tok123"
-    r = client.get(f"/s/{token}/add", follow_redirects=False)
+
+def test_settings_page_and_save():
+    init_db()
+    client = TestClient(app)
+    page = client.get("/settings").text
+    for words in ("Check everything now", "Check urgent sources now", "Morning scan", "Daily 1:1", "Weekly 1:1",
+                  "Checks for new things", "Preview: urgent card", "Writing rules", "Quick jobs", "Web research",
+                  "Urgent check", "Reading summaries", "Trip tasks", "Pause everything", 'id="cos"'):
+        assert words in page, words
+    for gone in ("Write &amp; send", "newsletter_name", "Threads per cycle", "Topic ideas", "Shadow", "personas",
+                 "/cos/mode", "edition_"):
+        assert gone not in page, gone
+    form = {"sched_newsletter_am": "06:15", "sched_newsletter_pm": "19:00", "sched_weekly_weekday": "6",
+            "sched_weekly_time": "15:00", "sched_cycle_am": "05:00", "sched_cycle_pm": "18:00",
+            "recipients": "a@example.com", "trusted_senders": "", "daily_budget_usd": "4.50",
+            "model_leader": "claude-opus-5-5", "model_fast": "claude-haiku-5-5", "style_guide": ""}
+    r = client.post("/settings", data=form, follow_redirects=False)
     assert r.status_code == 303
     with session_scope() as s:
-        assert s.scalar(select(Topic).where(Topic.slug == "cycling")) is not None
+        assert settings_store.get(s, "schedule")["newsletter_am"] == "06:15"
+        assert settings_store.get(s, "models")["leader"] == "claude-opus-5-5"
+        assert settings_store.get(s, "daily_budget_usd") == 4.5
+        assert settings_store.get(s, "recipients") == ["a@example.com"]
+        assert settings_store.get(s, "paused") is False
+        settings_store.set(s, "schedule", settings_store.DEFAULTS["schedule"])
+        settings_store.set(s, "models", {})
+        settings_store.set(s, "daily_budget_usd", 3.0)
+        settings_store.set(s, "recipients", [])
+    # A preview goes through the same form and comes back to the emails section.
+    r = client.post("/cos/preview/morning", data=form, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/settings#cos"
+
+
+def test_old_board_settings_are_removed():
+    from app.seed import _retire_old_board_settings
+
+    init_db()
+    with session_scope() as s:
+        settings_store.set(s, "cos_mode", "live")
+        settings_store.set(s, "threads_per_cycle", 4)
+        settings_store.set(s, "models", {"posts": "claude-sonnet-5-5", "leader": "claude-opus-5-5"})
+        s.flush()
+        assert _retire_old_board_settings(s) == "removed 2 old board settings"
+        assert s.get(Setting, "cos_mode") is None and s.get(Setting, "threads_per_cycle") is None
+        assert settings_store.get(s, "models")["leader"] == "claude-opus-5-5"
+        assert "posts" not in s.get(Setting, "models").value
+        settings_store.set(s, "models", {})
 
 
 def test_tick_schedule(monkeypatch):
     init_db()
     calls = []
     monkeypatch.setattr(jobs, "cycle", lambda s: calls.append("cycle") or "ok")
-    monkeypatch.setattr(jobs, "send_daily", lambda s, slot, at=None: calls.append(f"nl:{slot}") or "ok")
-    monkeypatch.setattr(jobs, "weekly", lambda s: calls.append("weekly") or "ok")
+    monkeypatch.setattr(jobs, "cos_morning", lambda s: calls.append("morning") or "ok")
+    monkeypatch.setattr(jobs, "cos_daily", lambda s: calls.append("daily") or "ok")
+    monkeypatch.setattr(jobs, "cos_weekly", lambda s: calls.append("weekly") or "ok")
     monkeypatch.setattr(jobs, "run_hot_quietly", lambda: calls.append("hot"))
     with session_scope() as s:
         for r in s.scalars(select(JobRun)):
@@ -133,42 +139,31 @@ def test_tick_schedule(monkeypatch):
     def at(y, mo, d, h, mi):
         return datetime(y, mo, d, h, mi, tzinfo=config.TZ)
 
-    jobs.tick(at(2026, 10, 18, 5, 0))  # Sunday 5:00 ET
+    jobs.tick(at(2026, 10, 18, 5, 0))  # Sunday 5:00 ET: the morning check
     assert calls == ["cycle", "hot"]
     calls.clear()
-    jobs.tick(at(2026, 10, 18, 5, 45))  # morning brief is off by default
+    jobs.tick(at(2026, 10, 18, 5, 45))
     assert calls == ["hot"]
     calls.clear()
-    with session_scope() as s:
-        settings_store.set(s, "editions", ["am", "pm"])
-    jobs.tick(at(2026, 10, 18, 5, 46))  # turned on: builds the 6am newsletter early
-    assert calls == ["nl:am", "hot"]
+    jobs.tick(at(2026, 10, 18, 6, 0))  # the morning scan
+    assert calls == ["morning", "hot"]
     calls.clear()
-    jobs.tick(at(2026, 10, 18, 6, 0))  # already done
+    jobs.tick(at(2026, 10, 18, 6, 15))  # already done
     assert calls == ["hot"]
     calls.clear()
-    jobs.tick(at(2026, 10, 18, 15, 0))  # Sunday afternoon ideas
+    jobs.tick(at(2026, 10, 18, 15, 0))  # Sunday afternoon: the weekly 1:1
     assert calls == ["weekly", "hot"]
     calls.clear()
     jobs.tick(at(2026, 10, 18, 18, 0))
-    jobs.tick(at(2026, 10, 18, 18, 45))
-    assert calls == ["cycle", "hot", "nl:pm", "hot"]
+    jobs.tick(at(2026, 10, 18, 19, 0))  # no daily 1:1 on Sunday
+    assert calls == ["cycle", "hot", "hot"]
+    calls.clear()
+    jobs.tick(at(2026, 10, 19, 19, 0))  # Monday 7pm: Monday's evening check (still in its window), then the daily 1:1
+    assert calls == ["cycle", "daily", "hot"]
+    calls.clear()
     with session_scope() as s:
-        settings_store.set(s, "editions", ["pm"])
-
-
-def test_agent_create_and_update_routes():
-    init_db()
-    client = TestClient(app)
+        settings_store.set(s, "paused", True)
+    jobs.tick(at(2026, 10, 20, 5, 0))
+    assert calls == []
     with session_scope() as s:
-        before = s.scalar(select(func.count(Agent.id)))
-    r = client.post("/agents/create", data={"count": 1}, follow_redirects=False)
-    assert r.status_code == 303, r.text
-    with session_scope() as s:
-        assert s.scalar(select(func.count(Agent.id))) > before
-        agent = s.scalar(select(Agent).order_by(Agent.id.desc()).limit(1))
-    r = client.post(f"/agents/{agent.id}", data={"steering_notes": "short posts", "active": "on"},
-                    follow_redirects=False)
-    assert r.status_code == 303
-    with session_scope() as s:
-        assert s.get(Agent, agent.id).steering_notes == "short posts"
+        settings_store.set(s, "paused", False)

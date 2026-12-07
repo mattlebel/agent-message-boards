@@ -23,53 +23,37 @@ I like travel (points, miles, premium cabins, hotel deals) and card offers (AmEx
 DEFAULTS: dict[str, Any] = {
     "profile": DEFAULT_PROFILE,
     "owner_name": "Matt",
-    "newsletter_name": "Board Stuff",
     "models": {
-        "posts": "claude-sonnet-5-5",  # agent posts and replies
-        "newsletter": "claude-opus-5-5",  # the daily essay
-        "personas": "claude-opus-5-5",  # one-time persona creation
-        "suggestions": "claude-opus-5-5",  # weekly topic ideas (uses web search)
+        "leader": "claude-sonnet-5-5",  # the Chief of Staff: deciding what becomes a card, then checking it
         "fast": "claude-haiku-5-5",  # triage, classification, email parsing
         "search": "claude-sonnet-5-5",  # web-search sources
         "alerts": "claude-sonnet-5-5",  # deciding whether something is an urgent drop
         "reading": "claude-sonnet-5-5",  # summarizing links you save on the Reading page
-        "editor": "claude-sonnet-5-5",  # the Zinsser / wayfinding editing pass on the newsletter
-        "factcheck": "claude-sonnet-5-5",  # checks the newsletter's claims against its material
         "tasks": "claude-opus-5-5",  # trip tasks you give the board (deep web research)
-        "leader": "claude-sonnet-5-5",  # the Chief of Staff deciding what becomes a card
     },
     "daily_budget_usd": 3.0,
-    "threads_per_cycle": 4,
-    "max_threads_per_topic": 2,  # per cycle; alerts and eBay digests don't count
-    "max_newsletter_threads_per_topic": 2,
-    "min_replies": 0,
-    "max_replies": 2,
-    # Times are US Eastern.
+    # Times are US Eastern. newsletter_am / newsletter_pm keep their old names: the morning scan and the daily 1:1.
     "schedule": {
         "cycle_am": "05:00",
         "newsletter_am": "06:00",
         "cycle_pm": "18:00",
         "newsletter_pm": "19:00",
-        "weekly_weekday": 6,  # Monday=0 .. Sunday=6
+        "weekly_weekday": 6,  # the weekly 1:1; Monday=0 .. Sunday=6
         "weekly_time": "15:00",
     },
-    "editions": ["pm"],  # which daily newsletters go out: "am" (6am brief) and/or "pm" (7pm column)
     "recipients": [],  # empty = EMAIL_TO env var
     "trusted_senders": [],  # besides ALLOWED_EMAIL_DOMAIN: who may use read@ and ask@
     "style_guide": "",  # empty = built-in anti-"LLM speak" rules in app/style.py
     "paused": False,
     "applied_migrations": [],
     "youtube_unresolved": [],
-    "topic_thresholds": {"youtube": 5, "travel": 8},  # minimum score for a thread; topics not listed use 7
     "card_rules": "",  # empty = built-in rules in app/wallet.py (editable on the Wallet page)
     "travel_regions": [],  # places to collect One Mile at a Time reviews for
     "travel_backfilled": [],  # regions whose OMAAT archive has been searched
-    "share_secret": "",  # signs the 24-hour email links; created automatically
+    "share_secret": "",  # signs the buttons in emails; created automatically
     "strava": {},  # OAuth tokens after "Connect Strava" (never shown or exported)
     "strava_summary": "",  # recent training, refreshed each cycle
-    "app_ideas": False,
-    "cos_recent_questions": [],  # questions already sent, so new ones don't repeat them  # archived Dec 5, 2026: App ideas in emails + GitHub builds (code kept; set True to revive)
-    "cos_mode": "shadow",  # Chief of Staff: off, shadow (cards on the Desk only, no email) or live
+    "cos_recent_questions": [],  # questions already sent, so new ones don't repeat them
     "ops_alerts": {},  # {job: last time a failure email went out}
 }
 

@@ -2,7 +2,7 @@
 {% from "macros.html" import cos_card, dots, inplace_ui with context %}
 {% block title %}Desk{% endblock %}
 {% block content %}
-<div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff{% if updated %} · updated {{ updated | et('%-I:%M %p') }}{% endif %}{% if cos_mode == 'shadow' %} · shadow mode: nothing is emailed yet{% endif %}</span></div>
+<div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff{% if updated %} · updated {{ updated | et('%-I:%M %p') }}{% endif %}</span></div>
 <div data-desk>
 <nav class="tbs" aria-label="Desk">
   <a href="/?tab=open" class="{% if tab == 'open' %}on{% endif %}">Open <span data-n="open">{{ desk_counts.open }}</span></a>

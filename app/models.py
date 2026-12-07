@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, utcnow
@@ -77,107 +77,19 @@ class Item(Base):
     topic: Mapped[Topic] = relationship()
 
 
-class Agent(Base):
-    __tablename__ = "agents"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    handle: Mapped[str] = mapped_column(String(60), unique=True)
-    display_name: Mapped[str] = mapped_column(String(120))
-    age: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    location: Mapped[str] = mapped_column(String(200), default="")
-    emoji: Mapped[str] = mapped_column(String(16), default="🙂")
-    color: Mapped[str] = mapped_column(String(16), default="#888888")
-    bio: Mapped[str] = mapped_column(Text, default="")
-    personality: Mapped[str] = mapped_column(Text, default="")
-    voice: Mapped[str] = mapped_column(Text, default="")
-    thought_process: Mapped[str] = mapped_column(Text, default="")
-    persona: Mapped[dict] = mapped_column(JSON, default=dict)
-    interests: Mapped[list] = mapped_column(JSON, default=list)  # topic slugs
-    steering_notes: Mapped[str] = mapped_column(Text, default="")
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class Thread(Base):
-    __tablename__ = "threads"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    topic_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("topics.id", ondelete="SET NULL"), nullable=True, index=True
-    )
-    item_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("items.id", ondelete="SET NULL"), nullable=True
-    )
-    title: Mapped[str] = mapped_column(Text)
-    by_user: Mapped[bool] = mapped_column(Boolean, default=False)
-    is_alert: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
-    last_activity_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
-
-    topic: Mapped[Optional[Topic]] = relationship()
-    item: Mapped[Optional[Item]] = relationship()
-    posts: Mapped[list["Post"]] = relationship(
-        back_populates="thread", cascade="all, delete-orphan", order_by="Post.id"
-    )
-
-
-class Post(Base):
-    __tablename__ = "posts"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), index=True)
-    agent_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True, index=True
-    )  # None = posted by the owner (you)
-    reply_to_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    body: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-    thread: Mapped[Thread] = relationship(back_populates="posts")
-    agent: Mapped[Optional[Agent]] = relationship()
-    feedback: Mapped[Optional["Feedback"]] = relationship(
-        back_populates="post", uselist=False, cascade="all, delete-orphan"
-    )
-
-
-class Feedback(Base):
-    __tablename__ = "feedback"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    post_id: Mapped[int] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"), unique=True)
-    agent_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
-    value: Mapped[int] = mapped_column(Integer)  # +1 or -1
-    comment: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-    post: Mapped[Post] = relationship(back_populates="feedback")
-
-
 class Newsletter(Base):
     __tablename__ = "newsletters"
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20))  # daily, alert, weekly, test
+    kind: Mapped[str] = mapped_column(String(20))  # cos_morning, cos_daily, cos_weekly, cos_urgent (older: daily, alert, weekly)
     edition_key: Mapped[Optional[str]] = mapped_column(String(80), unique=True, nullable=True)
     subject: Mapped[str] = mapped_column(Text, default="")
     markdown: Mapped[str] = mapped_column(Text, default="")
     html: Mapped[str] = mapped_column(Text, default="")
-    thread_ids: Mapped[list] = mapped_column(JSON, default=list)
+    thread_ids: Mapped[list] = mapped_column(JSON, default=list)  # the card ids an email carried (old name)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     resend_id: Mapped[str] = mapped_column(String(100), default="")
     error: Mapped[str] = mapped_column(Text, default="")
-
-
-class TopicSuggestion(Base):
-    __tablename__ = "topic_suggestions"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    batch_key: Mapped[str] = mapped_column(String(40), index=True)
-    name: Mapped[str] = mapped_column(String(200))
-    slug: Mapped[str] = mapped_column(String(80))
-    description: Mapped[str] = mapped_column(Text, default="")
-    rationale: Mapped[str] = mapped_column(Text, default="")
-    sources: Mapped[list] = mapped_column(JSON, default=list)
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, added, dismissed
-    token: Mapped[str] = mapped_column(String(64), unique=True)
-    topic_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class LlmCall(Base):
@@ -243,7 +155,7 @@ class LoginToken(Base):
 
 
 class ReadingItem(Base):
-    """A link the owner saved on the Reading page: summarized for the newsletter, optionally discussed."""
+    """A link the owner saved on the Reading page (or sent to read@): summarized, then a Worth knowing card."""
 
     __tablename__ = "reading_items"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -253,10 +165,10 @@ class ReadingItem(Base):
     why_it_matters: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued, ready, error
     error: Mapped[str] = mapped_column(Text, default="")
-    discuss: Mapped[bool] = mapped_column(Boolean, default=False)
-    instructions: Mapped[str] = mapped_column(Text, default="")
-    thread_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    newsletter_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # edition it went out in
+    discuss: Mapped[bool] = mapped_column(Boolean, default=False)  # unused since the old board was retired
+    instructions: Mapped[str] = mapped_column(Text, default="")  # the owner's note
+    thread_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # unused (old board thread)
+    newsletter_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # unused (old newsletter)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
@@ -322,30 +234,6 @@ class TripItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
-class Coverage(Base):
-    """Which posts of a thread a newsletter covered, so the next edition only follows up on new ones."""
-
-    __tablename__ = "coverage"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    newsletter_id: Mapped[int] = mapped_column(Integer, index=True)
-    thread_id: Mapped[int] = mapped_column(Integer, index=True)
-    last_post_id: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class Click(Base):
-    """A click on a newsletter link, or a thread opened on the board. Steers what gets picked."""
-
-    __tablename__ = "clicks"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20), default="email")  # email, open
-    url: Mapped[str] = mapped_column(Text, default="")
-    newsletter_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
-    thread_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    topic_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
-
-
 class Race(Base):
     """A race you're aiming at (a major, a mile, anything). Its key dates hang off it as RaceDates."""
 
@@ -380,7 +268,7 @@ class RaceDate(Base):
 
 
 class TripTask(Base):
-    """Something you asked the board to go find out for a trip ("best dinner near the hotel on Sunday")."""
+    """Something you asked the board to find out for a trip ("best dinner near the hotel on Sunday")."""
 
     __tablename__ = "trip_tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -389,7 +277,7 @@ class TripTask(Base):
     status: Mapped[str] = mapped_column(String(20), default="working")  # working, done, error
     summary: Mapped[str] = mapped_column(Text, default="")
     picks: Mapped[list] = mapped_column(JSON, default=list)
-    thread_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    thread_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # unused (old board thread)
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -456,57 +344,3 @@ class Instruction(Base):
     from_card_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-# --- App ideas ----------------------------------------------------------------------------------------
-
-
-class AppIdea(Base):
-    """A change to the app itself, suggested from usage (or by the owner) and built by Claude Code on GitHub."""
-
-    __tablename__ = "app_ideas"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(10), default="new")  # cut, new
-    source: Mapped[str] = mapped_column(String(10), default="chief")  # chief, owner
-    title: Mapped[str] = mapped_column(Text, default="")
-    noticed: Mapped[str] = mapped_column(Text, default="")  # the usage evidence
-    plan: Mapped[list] = mapped_column(JSON, default=list)  # steps, as approved
-    effect: Mapped[str] = mapped_column(Text, default="")  # savings or build cost, one line
-    touches_ui: Mapped[bool] = mapped_column(Boolean, default=False)
-    mockup_html: Mapped[str] = mapped_column(Text, default="")
-    notes: Mapped[str] = mapped_column(Text, default="")  # "anything else" from the owner
-    # suggested -> building -> ready -> merged; or declined / failed
-    status: Mapped[str] = mapped_column(String(20), default="suggested")
-    issue_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    pr_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    pr_url: Mapped[str] = mapped_column(Text, default="")
-    head_sha: Mapped[str] = mapped_column(String(64), default="")  # the commit the last ready email covered
-    summary: Mapped[str] = mapped_column(Text, default="")  # "what changed", from the pull request
-    tests: Mapped[str] = mapped_column(Text, default="")  # "passing (86)", "failing"
-    shown_in: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # newsletter id it was offered in
-    error: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
-    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    ready_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-
-
-class IdeaShot(Base):
-    """A before/after screenshot of a page an app change touched (taken by the GitHub screenshot workflow)."""
-
-    __tablename__ = "idea_shots"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    idea_id: Mapped[int] = mapped_column(Integer, index=True)
-    stage: Mapped[str] = mapped_column(String(10))  # before, after
-    path: Mapped[str] = mapped_column(String(200), default="/")
-    png: Mapped[bytes] = mapped_column(LargeBinary)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class PageView(Base):
-    """Daily count of visits per page (signed in), so app ideas can notice what goes unused."""
-
-    __tablename__ = "page_views"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    page: Mapped[str] = mapped_column(String(40), index=True)
-    day: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD, Eastern
-    count: Mapped[int] = mapped_column(Integer, default=0)

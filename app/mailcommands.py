@@ -1,10 +1,9 @@
 """Two inbound addresses that act for you, so they only accept mail from trusted senders.
 
-- read@<inbound domain>: email or forward a link and it goes on the Reading list (summarized for the next
-  newsletter). Put "discuss" in the subject to also open a board thread; anything you write above the
-  link becomes your note to the agents.
-- ask@<inbound domain>: the daily newsletter's Reply-To. Reply with a question and it becomes your post in
-  an "Ask the board" thread; the agents answer, and the next edition answers you up top.
+- read@<inbound domain>: email or forward a link and it goes on the Reading list (summarized, then a Worth
+  knowing card on the Desk). Anything you write above the link is saved as your note.
+- ask@<inbound domain>: the Reply-To on the Chief of Staff's emails. Your reply goes to app/cos/replies.py:
+  an instruction, a snooze, or a question it answers.
 
 Trusted senders: addresses on ALLOWED_EMAIL_DOMAIN, plus any listed under Settings → Trusted senders.
 Anything else is ignored (and shown as such in the Inbox).
@@ -17,19 +16,15 @@ import re
 from email.utils import parseaddr
 
 from pydantic import Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import config, llm, reading, settings_store
-from app.db import utcnow
-from app.models import InboundEmail, Item, Newsletter, Post, Thread, Topic
-from app.sources.base import dedupe_key
+from app.models import InboundEmail
 
 log = logging.getLogger(__name__)
 
 READ_ADDRESSES = {"read", "reading"}
 ASK_ADDRESSES = {"ask"}
-ASK_SLUG = "ask"
 
 
 def _locals(addresses: list[str]) -> set[str]:
@@ -107,68 +102,12 @@ def handle_read(session: Session, row: InboundEmail, text: str) -> list[int]:
         row.status, row.error = "ignored", "no link found"
         return []
     chosen = _pick_links(row.subject, text, links)
-    discuss = "discuss" in (row.subject or "").lower() or bool(re.match(r"\s*discuss\b", mine, re.I))
-    note = re.sub(r"https?://\S+", "", mine)
-    note = re.sub(r"^\s*discuss\b[:\s-]*", "", note, flags=re.I).strip()
-    rows = reading.add_links(session, "\n".join(chosen), discuss, note[:2000])
+    note = re.sub(r"https?://\S+", "", mine).strip()
+    rows = reading.add_links(session, "\n".join(chosen), note[:2000])
     row.items_created = len(rows)
     row.status = "processed"
     session.commit()
     return [r.id for r in rows]
-
-
-# --- ask@ ---------------------------------------------------------------------------------
-
-
-def ensure_ask_topic(session: Session) -> Topic:
-    topic = session.scalar(select(Topic).where(Topic.slug == ASK_SLUG))
-    if topic is None:
-        topic = Topic(slug=ASK_SLUG, name="Ask the board", priority=5,
-                      description="Questions the owner sent by replying to the newsletter. Answer the question "
-                                  "directly, using the edition they replied to for context.")
-        session.add(topic)
-        session.flush()
-    return topic
-
-
-def _replied_to(session: Session, subject: str) -> Newsletter | None:
-    base = re.sub(r"^\s*((re|fwd?|aw)\s*:\s*)+", "", subject or "", flags=re.I).strip()
-    if not base:
-        return None
-    return session.scalar(select(Newsletter).where(Newsletter.subject == base, Newsletter.kind == "daily")
-                          .order_by(Newsletter.id.desc()).limit(1))
-
-
-def handle_ask(session: Session, row: InboundEmail, text: str) -> int | None:
-    """Open an 'Ask the board' thread with the owner's question. Returns the thread id (the caller gets replies)."""
-    question = own_words(text)
-    if not question:
-        row.status, row.error = "ignored", "empty question"
-        return None
-    topic = ensure_ask_topic(session)
-    edition = _replied_to(session, row.subject)
-    first_line = next((ln.strip() for ln in question.splitlines() if ln.strip()), "Question")
-    title = first_line if len(first_line) <= 90 else first_line[:87].rsplit(" ", 1)[0] + "…"
-    item = Item(
-        topic_id=topic.id, dedupe_key=dedupe_key(f"ask:{row.resend_id}"),
-        title=f"Reply to “{edition.subject}”" if edition else "Question by email",
-        body=(f"The owner replied to this newsletter edition:\n\n{edition.markdown[:5000]}" if edition
-              else "The owner emailed this question."),
-        status="discussed", extra={"source_name": "Reply to the newsletter", "source_kind": "ask",
-                                   **({"newsletter_id": edition.id} if edition else {})},
-    )
-    session.add(item)
-    session.flush()
-    thread = Thread(topic_id=topic.id, item_id=item.id, title=title[:200], by_user=True)
-    session.add(thread)
-    session.flush()
-    thread.posts.append(Post(agent_id=None, body=question[:6000]))
-    thread.last_activity_at = utcnow()
-    row.topic_id = topic.id
-    row.items_created = 1
-    row.status = "processed"
-    session.commit()
-    return thread.id
 
 
 def handle(session: Session, row: InboundEmail, text: str, command: str) -> None:
@@ -181,13 +120,7 @@ def handle(session: Session, row: InboundEmail, text: str, command: str) -> None
         ids = handle_read(session, row, text)
         for rid in ids:
             reading.process(session, rid)
-    elif command == "ask" and settings_store.get(session, "cos_mode") == "live":
+    elif command == "ask":
         from app.cos import replies
 
         replies.handle(session, row, text)
-    elif command == "ask":
-        thread_id = handle_ask(session, row, text)
-        if thread_id:
-            from app import discussion
-
-            discussion.respond_to_owner(session, thread_id)

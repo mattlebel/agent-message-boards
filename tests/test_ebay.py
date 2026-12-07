@@ -64,7 +64,7 @@ def test_tracker_and_digests(monkeypatch):
         s.delete(topic)
 
 
-def test_cycle_posts_digests_and_always_discusses_them(monkeypatch):
+def test_cycle_makes_digest_items(monkeypatch):
     from app import jobs, triage
 
     init_db()
@@ -79,10 +79,9 @@ def test_cycle_posts_digests_and_always_discusses_them(monkeypatch):
         s.flush()
         made = jobs.ebay_digests(s)
         assert len(made) == 1 and made[0].title.endswith("newest listings")
-        assert triage.pending_urgent(s) == [] or all(i.topic_id != topic.id for i in triage.pending_urgent(s))
+        assert made[0] not in triage.pending_urgent(s)  # digests skip the urgent check
         triage.triage(s)
-        picked = triage.pick_for_discussion(s, 0)
-        assert made[0] in picked
+        assert made[0].score is not None  # scored like everything else, so the Chief of Staff sees it
         for it in s.scalars(select(Item).where(Item.topic_id == topic.id)):
             s.delete(it)
         s.delete(topic)

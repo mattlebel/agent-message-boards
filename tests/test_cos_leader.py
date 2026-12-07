@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from app import llm, races, settings_store, trips
+from app import llm, races, trips
 from app.cos import cards, leader
 from app.db import init_db, session_scope, utcnow
 from app.models import Card, Item, Race, RaceDate, Subject, Topic, Trip, TripItem
@@ -115,11 +115,7 @@ def test_structured_cards():
 def test_cycle_runs_in_fake_mode():
     init_db()
     with session_scope() as s:
-        assert leader.mode(s) == "shadow"
-        assert leader.cycle(s).startswith("chief of staff (shadow)")
-        settings_store.set(s, "cos_mode", "off")
-        assert not leader.active(s)
-        settings_store.set(s, "cos_mode", "shadow")
+        assert leader.cycle(s).startswith("chief of staff: looked at")
         _wipe_cos(s)
         assert cards.rules_text(s) == cards.rules_text(s)
 

@@ -1,7 +1,7 @@
 """Signed button links: /a/<token> applies one action to one card without signing in.
 
 The token names the card, the action and its argument, and is signed with the same database-stored
-secret as the 24-hour share links, so it can't be altered to act on a different card. Button links
+secret as every other email link (app/share.py), so it can't be altered to act on a different card. Button links
 stay valid for 30 days; an action on a card that's already been handled just says so.
 """
 

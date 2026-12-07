@@ -1,4 +1,4 @@
-"""Score new items, pick what the agents discuss, and catch urgent drops."""
+"""Score new items for the Chief of Staff, and catch urgent drops."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.wallet import profile_text as wallet_profile
-from app import config, llm, settings_store, style
+from app import config, llm, style
 from app.db import utcnow
 from app.models import Item, Topic
 
@@ -75,8 +75,8 @@ def triage(session: Session) -> int:
         for start in range(0, len(group), 30):
             chunk = group[start : start + 30]
             system = (
-                "You triage incoming items for one person's private message board. Score each item "
-                "0-10 for how much this specific person would care, and how much there is to talk about. "
+                "You triage incoming items for one person's private news desk. Score each item "
+                "0-10 for how much this specific person would care, and whether there's something to know or act on. "
                 "Be harsh: duplicates, spam, generic evergreen pages, ads, and stale news score 0-3. "
                 "Concrete news, deals with real value, upcoming races/events, drops, and lively community "
                 "threads score high. Notes are one plain line, no hype.\n\nAbout the owner:\n" + profile
@@ -128,7 +128,7 @@ def triage(session: Session) -> int:
 
 
 def travel_focus(session: Session) -> str:
-    """Travel posts only become threads when they touch the owner's own plans."""
+    """Travel posts only score high when they touch the owner's own plans."""
     from app import travel, trips
 
     plans = [trips.describe(t) for t in trips.upcoming(session)]
@@ -141,60 +141,6 @@ def travel_focus(session: Session) -> str:
         "a transfer bonus, a status match, a strong award opening). General airline and hotel news, "
         "reviews of places they don't watch, loyalty-program commentary and opinion posts score 6 or lower."
     )
-
-
-DEFAULT_THRESHOLD = 7.0
-
-
-def threshold_for(session: Session, topic: Topic) -> float:
-    """Minimum score for a thread (and, for YouTube, the newsletter list). Set per topic on its page."""
-    custom = settings_store.get(session, "topic_thresholds") or {}
-    try:
-        return float(custom.get(topic.slug, DEFAULT_THRESHOLD))
-    except (TypeError, ValueError):
-        return DEFAULT_THRESHOLD
-
-
-def pick_for_discussion(session: Session, n: int) -> list[Item]:
-    """Best items across topics, spread out so one topic can't take every slot."""
-    since = utcnow() - timedelta(days=3)
-    candidates = list(
-        session.scalars(
-            select(Item)
-            .join(Topic)
-            .where(Item.status == "scored", Item.score.is_not(None), Item.fetched_at >= since, Topic.active)
-        )
-    )
-    candidates = [i for i in candidates if i.score >= threshold_for(session, i.topic)]
-    from app.clicks import topic_boost
-
-    boost = topic_boost(session)  # topics you click in emails and open on the board rank a bit higher
-
-    def rank(i: Item) -> float:
-        return (i.score or 0) + (i.topic.priority - 3) * 0.6 + boost.get(i.topic_id, 0)
-
-    by_topic: dict[int, list[Item]] = defaultdict(list)
-    for it in sorted(candidates, key=rank, reverse=True):
-        by_topic[it.topic_id].append(it)
-    # eBay digests always get a thread; they don't use up the regular slots.
-    picked: list[Item] = [i for i in candidates if (i.extra or {}).get("kind") == "ebay_digest"]
-    for q in by_topic.values():
-        q[:] = [i for i in q if i not in picked]
-    n += len(picked)
-    # No topic gets more than max_threads_per_topic threads in a cycle.
-    cap = int(settings_store.get(session, "max_threads_per_topic") or 2)
-    for q in by_topic.values():
-        del q[cap:]
-    # Round-robin through topics, best topic first.
-    queues = sorted((q for q in by_topic.values() if q), key=lambda q: rank(q[0]), reverse=True)
-    while len(picked) < n and any(queues):
-        for q in queues:
-            if q and len(picked) < n:
-                picked.append(q.pop(0))
-    for it in picked:
-        it.status = "picked"
-    session.commit()
-    return picked
 
 
 # --- urgent drops ------------------------------------------------------------------

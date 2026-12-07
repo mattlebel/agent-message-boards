@@ -26,7 +26,7 @@ def recipients(session) -> list[str]:
 def send(to: list[str], subject: str, html: str, text: str = "", scheduled_at: str = "", reply_to: str = "") -> str:
     """Returns the Resend message id. Without an API key, logs and returns ''.
 
-    scheduled_at (ISO 8601) lets us build the newsletter early and have it land on the minute.
+    scheduled_at (ISO 8601) lets an email be built early and land on the minute.
     """
     if not config.RESEND_API_KEY:
         log.warning("RESEND_API_KEY not set; not sending %r", subject)
@@ -90,9 +90,3 @@ def wrap(title: str, body_html: str, kicker: str, footer_html: str, preheader: s
         body=body_html,
         footer=footer_html,
     )
-
-
-def footer(extra: str = "") -> str:
-    board = f'<a href="{config.BASE_URL}/" style="color:#777;">Open the board</a>'
-    inbox = f"Forward newsletters to <b>feeds@{html_lib.escape(config.INBOUND_DOMAIN)}</b> to feed the agents."
-    return f"{board} · {inbox}" + (f"<br>{extra}" if extra else "")

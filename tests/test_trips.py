@@ -3,7 +3,7 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import llm, newsletter, trips
+from app import llm, trips
 from app.db import init_db, session_scope, utcnow
 from app.main import app
 from app.models import InboundEmail, Trip, TripItem
@@ -84,14 +84,6 @@ def test_trips_end_to_end(monkeypatch):
 
     with session_scope() as s:
         assert s.get(TripItem, loose_id).trip_id == trip_id
-        prompts = []
-        real = llm.generate
-        monkeypatch.setattr(llm, "generate", lambda **kw: prompts.append(kw["user"]) or real(**kw))
-        nl = newsletter.build_daily(s, "am")
-        assert nl is not None and "UPCOMING TRIPS" in prompts[0]
-        assert "Kyoto Marathon expo" in prompts[0] and "Park Hyatt Kyoto" in prompts[0]  # bookings in the final week
-        assert trips.for_newsletter(s)[1] == []  # each item goes out once
-        s.delete(nl)
         _cleanup(s)
 
 
@@ -154,13 +146,11 @@ def test_trip_finds_become_cards(monkeypatch):
         _cleanup(s)
 
 
-def test_live_task_has_no_board_thread(monkeypatch):
-    from app import settings_store
+def test_task_answer_is_a_card(monkeypatch):
     from app.models import Card, Subject, TripTask
 
     init_db()
     with session_scope() as s:
-        settings_store.set(s, "cos_mode", "live")
         trip = Trip(name="Live trip", destination="Osaka", start_date=trips.today() + timedelta(days=20))
         s.add(trip)
         s.flush()
@@ -178,7 +168,6 @@ def test_live_task_has_no_board_thread(monkeypatch):
         assert "What the board says" not in page and "the answer comes to your Desk as a card" in page
     finally:
         with session_scope() as s:
-            settings_store.set(s, "cos_mode", "shadow")
             for c in s.scalars(select(Card).join(Subject, Subject.id == Card.subject_id).where(Subject.key.like("trips:task:%"))):
                 s.delete(c)
             for subj in s.scalars(select(Subject).where(Subject.key.like("trips:task:%"))):

@@ -1,8 +1,7 @@
-"""The Reading page: links you save get summarized for the newsletter and, if you ask, discussed.
+"""The Reading page: links you save get summarized and come to your Desk as Worth knowing cards.
 
-Flow: save a link -> fetch it (directly, or through Claude's web fetch when a site blocks the
-server) -> summarize -> optionally open a board thread with your note as the first post, which the
-agents answer like any of your posts -> the next newsletter has a "From your reading list" section.
+Flow: save a link (on the page, or by emailing read@) -> fetch it (directly, or through Claude's web
+fetch when a site blocks the server) -> summarize -> a Worth knowing card (leader.reading_card).
 """
 
 from __future__ import annotations
@@ -14,18 +13,15 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 from pydantic import Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.wallet import profile_text as wallet_profile
 from app import llm, style
-from app.db import utcnow
-from app.models import Item, Post, ReadingItem, Thread, Topic
-from app.sources.base import SourceError, dedupe_key, get, html_to_text
+from app.models import ReadingItem
+from app.sources.base import SourceError, get, html_to_text
+from app.wallet import profile_text as wallet_profile
 
 log = logging.getLogger(__name__)
 
-TOPIC_SLUG = "reading"
 MAX_TEXT = 30000
 
 
@@ -55,23 +51,10 @@ def parse_links(text: str) -> list[str]:
     return list(dict.fromkeys(u.rstrip(").,;") for u in urls if _allowed_url(u.rstrip(").,;"))))
 
 
-def ensure_topic(session: Session) -> Topic:
-    topic = session.scalar(select(Topic).where(Topic.slug == TOPIC_SLUG))
-    if topic is None:
-        topic = Topic(
-            slug=TOPIC_SLUG, name="Reading list", priority=4,
-            description="Links the owner saved to read. Discuss what the piece actually says and why it "
-                        "matters to the owner; follow the owner's note when there is one.",
-        )
-        session.add(topic)
-        session.flush()
-    return topic
-
-
-def add_links(session: Session, text: str, discuss: bool, instructions: str) -> list[ReadingItem]:
+def add_links(session: Session, text: str, note: str = "") -> list[ReadingItem]:
     rows = []
     for url in parse_links(text):
-        row = ReadingItem(url=url, discuss=discuss, instructions=(instructions or "").strip()[:2000] if discuss else "")
+        row = ReadingItem(url=url, instructions=(note or "").strip()[:2000])
         session.add(row)
         rows.append(row)
     session.flush()
@@ -130,37 +113,12 @@ def _summarize(session: Session, row: ReadingItem) -> tuple[_Summary, str]:
     return summary, text
 
 
-def _start_discussion(session: Session, row: ReadingItem, text: str) -> Thread:
-    from app import discussion
-
-    topic = ensure_topic(session)
-    body = row.summary + (f"\n\nWhy it matters: {row.why_it_matters}" if row.why_it_matters else "")
-    if text:
-        body += "\n\nFrom the article:\n" + text[:4000]
-    item = Item(
-        topic_id=topic.id, dedupe_key=dedupe_key(f"reading:{row.id}:{row.url}"), url=row.url,
-        title=row.title[:1000] or row.url, body=body[:6000], status="discussed",
-        extra={"source_name": "Your reading list", "source_kind": "reading"},
-    )
-    session.add(item)
-    session.flush()
-    thread = Thread(topic_id=topic.id, item_id=item.id, title=(row.title or row.url)[:200], by_user=True)
-    session.add(thread)
-    session.flush()
-    note = row.instructions or "Worth a read. What do you make of it?"
-    thread.posts.append(Post(agent_id=None, body=f"{row.url}\n\n{note}"))
-    thread.last_activity_at = utcnow()
-    session.commit()
-    discussion.respond_to_owner(session, thread.id)
-    return thread
-
-
 def process(session: Session, row_id: int) -> None:
     row = session.get(ReadingItem, row_id)
     if row is None or row.status == "ready":
         return
     try:
-        summary, text = _summarize(session, row)
+        summary, _text = _summarize(session, row)
         if not summary.summary.strip():
             raise SourceError("couldn't read the page (paywall or blocked)")
         row.title = (summary.title or row.url)[:1000]
@@ -171,47 +129,9 @@ def process(session: Session, row_id: int) -> None:
         from app.jobs import _cos
 
         _cos(session, "reading_card", row)
-        from app import settings_store
-
-        if row.discuss and not row.thread_id and settings_store.get(session, "cos_mode") != "live":
-            row.thread_id = _start_discussion(session, row, text).id
-            session.commit()
     except Exception as e:  # shown on the Reading page; the link can be retried
         log.exception("reading item %s failed", row_id)
         session.rollback()
         row = session.get(ReadingItem, row_id)
         row.status, row.error = "error", f"{type(e).__name__}: {e}"[:500]
         session.commit()
-
-
-def for_newsletter(session: Session) -> list[ReadingItem]:
-    return list(session.scalars(
-        select(ReadingItem).where(ReadingItem.status == "ready", ReadingItem.newsletter_id.is_(None))
-        .order_by(ReadingItem.id)
-    ))
-
-
-def newsletter_material(session: Session, rows: list[ReadingItem], thread_url, allowed_images=None) -> str:
-    """Material for the newsletter's reading section. Adds each link's preview image to allowed_images."""
-    from app import images
-
-    parts = []
-    for r in rows:
-        block = f"### {r.title or r.url}\nLink: {r.url}\nSummary: {r.summary}"
-        picture = images.fetch_preview(r.url)
-        if picture:
-            block += f"\nImage: {picture}"
-            if allowed_images is not None:
-                allowed_images.add(picture)
-        if r.why_it_matters:
-            block += f"\nWhy it matters to the reader: {r.why_it_matters}"
-        if r.instructions:
-            block += f"\nThe reader's note to the board: {r.instructions}"
-        thread = session.get(Thread, r.thread_id) if r.thread_id else None
-        if thread is not None:
-            replies = [p for p in thread.posts if p.agent is not None]
-            block += f"\nBoard thread: {thread_url(thread.id)}"
-            if replies:
-                block += "\nBoard takes:\n" + "\n".join(f"- @{p.agent.handle}: {p.body}" for p in replies)
-        parts.append(block)
-    return "\n\n".join(parts)

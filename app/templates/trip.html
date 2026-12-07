@@ -93,13 +93,12 @@
       {% endfor %}
     </ul>
     <div class="brow">
-      {% if t.thread_id %}<a class="small" href="/t/{{ t.thread_id }}">What the board says →</a>{% endif %}
       <form method="post" action="/trip-tasks/{{ t.id }}/retry"><button class="linkbtn" type="submit" title="Research it again from scratch">Redo</button></form>
     </div>
     {% endif %}
   </div>
   {% endfor %}
-  <p class="small muted">The board answers with what it knows about this trip (stops, stays, flights, the plan, your notes). Its picks show up under Ideas{% if cos_mode == 'live' %}, and the answer comes to your Desk as a card{% endif %}.</p>
+  <p class="small muted">The board answers with what it knows about this trip (stops, stays, flights, the plan, your notes). Its picks show up under Ideas, and the answer comes to your Desk as a card.</p>
 </details>
 {% endif %}
 

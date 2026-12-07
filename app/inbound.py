@@ -1,4 +1,4 @@
-"""Newsletters you forward (or subscribe) to the inbox address become board items.
+"""Newsletters you forward (or subscribe) to the inbox address become items for triage and the Chief of Staff.
 
 Route by address: <topic-slug>@INBOUND_DOMAIN (e.g. amex@in.lebel.io) goes straight to that
 topic. Anything else (e.g. feeds@in.lebel.io) is sorted by Claude.
@@ -70,7 +70,7 @@ def process_email(session: Session, row: InboundEmail, email: dict) -> None:
     from app import mailcommands
 
     command = mailcommands.command_for(addresses)
-    if command:  # read@ (reading list) and ask@ (questions by replying to the newsletter)
+    if command:  # read@ (reading list) and ask@ (replies to the Chief of Staff's emails)
         mailcommands.handle(session, row, text, command)
         return
     topic = _topic_from_address(session, addresses)

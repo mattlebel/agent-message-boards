@@ -97,7 +97,6 @@ def test_travel_matching_and_pages(monkeypatch):
         assert travel.matched_regions(uk, ["UK"]) == []  # whole words only
         data = travel.page_data(s)
         assert data["Japan"]["hotel"] == [hotel]
-        assert hotel in travel.for_newsletter(s)
         s.delete(topic)
     page = client.get("/travel")
     assert page.status_code == 200 and "Southeast Asia" in page.text
@@ -112,17 +111,6 @@ def test_travel_matching_and_pages(monkeypatch):
         from app import settings_store
         settings_store.set(s, "travel_regions", [])
         settings_store.set(s, "travel_backfilled", [])
-
-
-def test_yes_no_fields_accept_words():
-    from app.suggestions import _Suggestions
-
-    raw = {"suggestions": [
-        {"name": "A", "description": "d", "why": "w", "urgent": "", "sources": []},
-        {"name": "B", "description": "d", "why": "w", "urgent": "closes Saturday, Nov 21", "sources": []},
-        {"name": "C", "description": "d", "why": "w", "urgent": "false", "sources": []},
-    ]}
-    assert [x.urgent for x in _Suggestions.model_validate(raw).suggestions] == [False, True, False]
 
 
 def test_failed_scheduled_job_is_retried_up_to_three_times():

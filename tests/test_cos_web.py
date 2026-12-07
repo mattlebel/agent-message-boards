@@ -1,10 +1,9 @@
-from datetime import datetime
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import config, emailer, jobs, llm, settings_store
+from app import emailer, llm, settings_store
 from app.cos import cards, emails, links, replies
 from app.db import init_db, session_scope
 from app.main import app
@@ -290,36 +289,6 @@ def test_weekly_answers():
         _wipe(s)
 
 
-def test_live_mode_schedule(monkeypatch):
-    init_db()
-    calls = []
-    monkeypatch.setattr(jobs, "cycle", lambda s: calls.append("cycle") or "ok")
-    monkeypatch.setattr(jobs, "send_daily", lambda s, slot, at=None: calls.append(f"nl:{slot}") or "ok")
-    monkeypatch.setattr(jobs, "cos_daily", lambda s: calls.append("cos_daily") or "ok")
-    monkeypatch.setattr(jobs, "cos_morning", lambda s: calls.append("cos_morning") or "ok")
-    monkeypatch.setattr(jobs, "cos_weekly", lambda s: calls.append("cos_weekly") or "ok")
-    monkeypatch.setattr(jobs, "weekly", lambda s: calls.append("weekly") or "ok")
-    monkeypatch.setattr(jobs, "run_hot_quietly", lambda: None)
-    from app.models import JobRun
-
-    with session_scope() as s:
-        for r in s.scalars(select(JobRun)):
-            s.delete(r)
-        settings_store.set(s, "cos_mode", "live")
-    tz = config.TZ
-    jobs.tick(datetime(2026, 12, 6, 15, 5, tzinfo=tz))  # Sunday 3pm: the 1:1, not topic ideas
-    jobs.tick(datetime(2026, 12, 6, 19, 5, tzinfo=tz))  # Sunday 7pm: no daily, the weekly covered today
-    assert "cos_weekly" in calls and "cos_daily" not in calls and "weekly" not in calls and "nl:pm" not in calls
-    jobs.tick(datetime(2026, 12, 7, 19, 5, tzinfo=tz))  # Monday 7pm: the daily 1:1, not the newsletter
-    assert "cos_daily" in calls and "nl:pm" not in calls
-    jobs.tick(datetime(2026, 12, 8, 6, 5, tzinfo=tz))  # Tuesday 6am: the morning scan, not the old AM newsletter
-    assert "cos_morning" in calls and "nl:am" not in calls
-    with session_scope() as s:
-        settings_store.set(s, "cos_mode", "shadow")
-        for r in s.scalars(select(JobRun)):
-            s.delete(r)
-
-
 def test_reply_becomes_actions(monkeypatch):
     init_db()
     with session_scope() as s:
@@ -358,5 +327,5 @@ def test_instructions_page():
     client.post(f"/instructions/{rid}/delete")
     with session_scope() as s:
         assert s.get(Instruction, rid) is None
-    for path in ["/profile", "/strava", "/board", "/trips", "/settings", "/newsletters"]:
+    for path in ["/profile", "/strava", "/trips", "/settings", "/newsletters"]:
         assert client.get(path).status_code == 200, path

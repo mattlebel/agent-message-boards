@@ -185,17 +185,6 @@ details.how a { color: var(--m-accent); display: block; }
   .dc .meta { display: grid; }
 }
 
-/* ---------- App changes ---------- */
-.chg-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 13px 0; border-bottom: 1px solid var(--m-line); }
-.chg-row b { font: 600 1.05rem/1.3 var(--m-head); }
-.chg-row small { display: block; color: var(--m-muted); font-size: 0.8rem; }
-.chg-row .brow { justify-content: flex-end; align-items: center; }
-.stat { display: inline-block; font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--m-line); color: var(--m-muted); white-space: nowrap; text-align: center; }
-.stat.ready { color: var(--m-accent); border-color: var(--m-accent); }
-.stat.building { color: #9a6700; border-color: #d4a72c; }
-.stat.failed { color: var(--m-urgent); border-color: var(--m-urgent); }
-@media (max-width: 640px) { .chg-row { grid-template-columns: minmax(0, 1fr); } .chg-row .brow { justify-content: flex-start; } }
-
 /* ⋯ menu: Dismiss and other secondary actions */
 details.dots { position: relative; display: inline-block; margin: 0 0 0 auto; padding: 0; border: 0; }
 details.dots > summary { list-style: none; cursor: pointer; margin: 0; padding: 5px 11px; border: 1px solid var(--m-line); border-radius: 4px;
@@ -318,4 +307,35 @@ details.edittrip[open] > summary { margin-bottom: 10px; }
   .day { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .day .dl b { display: inline; margin: 0 6px; }
   .ln-move .move { margin-left: 0; }
+}
+
+/* ---------- Settings (Desk look, grouped) ---------- */
+.settings-page { max-width: 760px; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 6px 16px; align-items: center;
+  padding: 9px 0; border-bottom: 1px solid var(--m-line); }
+.srow > label { margin: 0; font-weight: 500; font-size: 0.92rem; }
+.srow > label small { display: block; font-weight: 400; color: var(--m-muted); font-size: 0.8rem; margin-top: 1px; }
+.srow input, .srow select { margin: 0; width: auto; font-size: 0.88rem; padding: 6px 10px; height: auto; }
+.srow input[type="time"] { width: 9.75em; }
+.srow select { padding-right: 2.4rem; background-position: center right 0.6rem; min-width: 9.5em; }
+.srow input[type="checkbox"][role="switch"] { width: 2.4em; padding: 0; }
+.srow.wide { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.srow.wide input { width: 100%; }
+.srow .pair { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.srow .money { display: inline-flex; align-items: center; gap: 4px; color: var(--m-muted); }
+.srow .money input { width: 6.5em; }
+.srow-help { color: var(--m-muted); font-size: 0.82rem; margin: 8px 0 0; max-width: 70ch; }
+.srules { border-bottom: 1px solid var(--m-line); padding: 6px 0 10px; margin: 0; }
+.srules summary { color: var(--m-accent); font-weight: 500; font-size: 0.92rem; cursor: pointer; }
+.srules textarea { margin: 10px 0 0; font-size: 0.85rem; }
+.sgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 0 24px; }
+.sgrid .tbl td:last-child, .sjobs .tbl td:last-child { text-align: left; }
+.sgrid .tbl td:nth-child(n+2), .sgrid .tbl th:nth-child(n+2) { text-align: right; }
+.sjobs { overflow-x: auto; }
+.sjobs .tbl { min-width: 560px; }
+.sconn { list-style: none; padding: 0; margin: 0; font-size: 0.88rem; }
+.sconn li { padding: 3px 0; list-style: none; }
+@media (max-width: 560px) {
+  .srow, .srow.wide { grid-template-columns: minmax(0, 1fr); }
+  .srow .pair { justify-content: flex-start; }
 }

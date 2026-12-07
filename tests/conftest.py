@@ -15,12 +15,8 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _shadow_mode():
-    """Each test starts in shadow mode, whatever an earlier test's migrations (like going live) set."""
-    from app import settings_store
-    from app.db import init_db, session_scope
+def _db():
+    from app.db import init_db
 
     init_db()
-    with session_scope() as s:
-        settings_store.set(s, "cos_mode", "shadow")
     yield

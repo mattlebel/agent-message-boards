@@ -7,9 +7,6 @@ Each cycle it looks at:
 
 A second, invisible pass checks each card against its material and the standing instructions before it's
 saved. cards.propose() then drops anything that would repeat a subject the owner has already seen.
-
-Modes (setting "cos_mode"): off; shadow (cards are made and kept on the Desk, nothing is emailed, the old
-board and newsletter keep running); live (cards are delivered; the board and newsletter stop).
 """
 
 from __future__ import annotations
@@ -21,7 +18,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, images, llm, settings_store, style
+from app import config, images, llm, style
 from app.cos import cards
 from app.db import utcnow
 from app.models import Card, Item, Subject, Topic
@@ -29,15 +26,6 @@ from app.models import Card, Item, Subject, Topic
 log = logging.getLogger(__name__)
 
 AREAS = ["inciardi", "races", "running", "trips", "travel", "wallet", "deals", "reading", "youtube", "other"]
-
-
-def mode(session: Session) -> str:
-    value = settings_store.get(session, "cos_mode") or "off"
-    return value if value in ("off", "shadow", "live") else "off"
-
-
-def active(session: Session) -> bool:
-    return mode(session) != "off"
 
 
 # --- context for the leader ------------------------------------------------------------------------
@@ -166,8 +154,6 @@ CANDIDATE_FLOOR = 1  # score out of 10; Dec 7: opened wide (was 3): nearly every
 
 def candidates(session: Session, limit: int = 120) -> list[Item]:
     """Scored items from the last 3 days the chief of staff hasn't looked at yet."""
-    from app.triage import threshold_for
-
     since = utcnow() - timedelta(days=3)
     rows = list(session.scalars(
         select(Item).join(Topic)
@@ -179,7 +165,7 @@ def candidates(session: Session, limit: int = 120) -> list[Item]:
     for it in rows:
         if (it.extra or {}).get("cos_seen"):
             continue
-        if it.score < min(threshold_for(session, it.topic) - 1, CANDIDATE_FLOOR):  # the leader sorts the rest
+        if it.score < CANDIDATE_FLOOR:  # the leader sorts the rest
             continue
         out.append(it)
     return out[:limit]
@@ -218,7 +204,7 @@ def check(session: Session, proposals: list[_Proposal], material: str) -> list[t
         for i, p in enumerate(proposals))
     try:
         res = llm.generate(
-            purpose="cos_check", role="factcheck",
+            purpose="cos_check", role="leader",
             system=("You check a chief of staff's draft cards before the owner sees them. For each card: every fact must "
                     "come from the material; nothing may break the standing instructions; nothing may suggest travel "
                     "the owner hasn't planned. If a card has a fixable problem, return corrected title/body/"
@@ -310,7 +296,7 @@ def item_cards(session: Session) -> list[Card]:
 
 def urgent_from_alert(session: Session, item: Item, decision) -> Card | None:
     card = _urgent_from_alert(session, item, decision)
-    if card is not None and mode(session) == "live":
+    if card is not None:
         from app.cos import emails
 
         emails.urgent(session, card)
@@ -543,16 +529,15 @@ def tell_me_more(session: Session, card_id: int) -> Card | None:
 
 
 def cycle(session: Session) -> str:
-    """Run from jobs.cycle when the chief of staff is on."""
+    """Run from jobs.cycle, after fetching and scoring."""
     woken = cards.wake_snoozed(session)
     expired = cards.expire_old(session)
     session.commit()
     looked_at = len(candidates(session))
     made = race_cards(session) + trip_cards(session) + item_cards(session)
-    if mode(session) == "live":
-        from app.cos import emails
+    from app.cos import emails
 
-        emails.deliver_urgent(session)
+    emails.deliver_urgent(session)
     counts = {k: sum(1 for c in made if c.kind == k) for k in cards.KINDS}
-    return (f"chief of staff ({mode(session)}): looked at {looked_at} items; {counts['urgent']} urgent, "
+    return (f"chief of staff: looked at {looked_at} items; {counts['urgent']} urgent, "
             f"{counts['decision']} decisions, {counts['fyi']} FYI, {len(woken)} reminders, {expired} expired")

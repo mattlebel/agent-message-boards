@@ -1,122 +1,121 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
 {% block content %}
-<h2>Settings</h2>
+{% set sched = values.schedule %}
+{% macro clock(hhmm) -%}
+{%- set h, m = hhmm.split(':') | map('int') | list -%}
+{{ (h % 12) or 12 }}{{ ':%02d' % m }} {{ 'AM' if h < 12 else 'PM' }}
+{%- endmacro %}
+<div class="settings-page">
+<div class="page-head"><h2>Settings</h2><span class="who">Signed in as {{ user.email }}</span></div>
 
-<article>
-  <h5>Run something now</h5>
-  <div class="btn-row">
-    <form method="post" action="/jobs/cycle"><button type="submit">Full cycle (fetch → triage → discuss)</button></form>
-    <form method="post" action="/jobs/hot"><button class="secondary outline" type="submit">Check urgent sources</button></form>
-    <form method="post" action="/jobs/newsletter"><input type="hidden" name="edition" value="pm"><button class="secondary outline" type="submit">Write &amp; send newsletter</button></form>
-    <form method="post" action="/jobs/weekly"><button class="secondary outline" type="submit">Topic ideas</button></form>
-  </div>
-</article>
+<div class="gh">Run now</div>
+<div class="brow">
+  <form method="post" action="/jobs/cycle"><button class="b pri" type="submit">Check everything now</button></form>
+  <form method="post" action="/jobs/hot"><button class="b" type="submit">Check urgent sources now</button></form>
+</div>
+<p class="srow-help">Fetches every source, scores what's new, researches trips and races, and makes cards. Runs on its own at {{ clock(sched.cycle_am) }} and {{ clock(sched.cycle_pm) }}.</p>
 
 <form method="post" action="/settings">
-  <p class="small muted">Your profile is on the <a href="/profile">Profile</a> page; Strava has its own page too.</p>
-  <details>
-    <summary>Writing rules: avoid “LLM speak” (every agent and the newsletter follow these)</summary>
-    <textarea name="style_guide" rows="24">{{ values.style_guide }}</textarea>
-    <p class="small muted">Clear the box to go back to the built-in rules. Posts with obvious tells
-      (e.g. “delve”, “it’s not X, it’s Y”, “Great point!”) also get one automatic rewrite.</p>
+  <div class="gh" id="cos">Your emails</div>
+  <div class="srow">
+    <label for="s-am">Morning scan<small>Only when something is new</small></label>
+    <input id="s-am" type="time" name="sched_newsletter_am" value="{{ sched.newsletter_am }}" required>
+  </div>
+  <div class="srow">
+    <label for="s-pm">Daily 1:1<small>{% if sched.weekly_weekday == 6 %}Monday to Saturday{% else %}Every day but {{ days[sched.weekly_weekday] }}{% endif %}</small></label>
+    <input id="s-pm" type="time" name="sched_newsletter_pm" value="{{ sched.newsletter_pm }}" required>
+  </div>
+  <div class="srow">
+    <label for="s-wd">Weekly 1:1</label>
+    <span class="pair">
+      <select id="s-wd" name="sched_weekly_weekday" aria-label="Weekly 1:1 day">
+        {% for d in days %}<option value="{{ loop.index0 }}" {% if sched.weekly_weekday == loop.index0 %}selected{% endif %}>{{ d }}</option>{% endfor %}
+      </select>
+      <input type="time" name="sched_weekly_time" value="{{ sched.weekly_time }}" aria-label="Weekly 1:1 time" required>
+    </span>
+  </div>
+  <div class="srow">
+    <label for="s-c1">Checks for new things<small>Fetching, scoring and new cards</small></label>
+    <span class="pair">
+      <input id="s-c1" type="time" name="sched_cycle_am" value="{{ sched.cycle_am }}" aria-label="Morning check" required>
+      <input type="time" name="sched_cycle_pm" value="{{ sched.cycle_pm }}" aria-label="Evening check" required>
+    </span>
+  </div>
+  <div class="srow wide">
+    <label for="s-to">Send to<small>Comma separated. Blank sends to {{ config.EMAIL_TO }}</small></label>
+    <input id="s-to" name="recipients" value="{{ values.recipients | join(', ') }}" placeholder="{{ config.EMAIL_TO }}">
+  </div>
+  <div class="srow wide">
+    <label for="s-tr">Trusted senders for read@ and ask@<small>Your own domain's addresses always count</small></label>
+    <input id="s-tr" name="trusted_senders" value="{{ values.trusted_senders | join(', ') }}" placeholder="you@gmail.com">
+  </div>
+  <div class="brow" style="margin-top:12px">
+    {% for which, label in [('urgent', 'urgent card'), ('morning', 'morning scan'), ('daily', 'daily 1:1'), ('weekly', 'weekly 1:1')] %}
+    <button class="b" type="submit" formaction="/cos/preview/{{ which }}" formnovalidate>Preview: {{ label }}</button>
+    {% endfor %}
+  </div>
+  <p class="srow-help">A preview emails you the current version now. Nothing is marked as sent, and unsaved changes above aren't saved.</p>
+
+  <div class="gh">How it writes and thinks</div>
+  <details class="srules">
+    <summary>Writing rules</summary>
+    <textarea name="style_guide" rows="22" aria-label="Writing rules">{{ values.style_guide }}</textarea>
+    <p class="srow-help">Your Chief of Staff follows these in every card and email. Clear the box to go back to the built-in rules. A draft with obvious tells (“delve”, “it's not X, it's Y”) also gets one automatic rewrite.</p>
   </details>
-  <div class="grid">
-    <label>Newsletter name <input name="newsletter_name" value="{{ values.newsletter_name }}"></label>
+  {% for role, label, help in roles %}
+  <div class="srow">
+    <label for="m-{{ role }}">{{ label }}<small>{{ help }}</small></label>
+    <select id="m-{{ role }}" name="model_{{ role }}">{% for m in models %}<option value="{{ m }}" {% if m == values.models[role] %}selected{% endif %}>{{ m | model_name }}</option>{% endfor %}</select>
   </div>
-  <label>Send emails to (comma separated; blank = {{ config.EMAIL_TO }})
-    <input name="recipients" value="{{ values.recipients | join(', ') }}"></label>
-  <label>Trusted senders for read@ and ask@ (comma separated; your own domain's addresses always count)
-    <input name="trusted_senders" value="{{ values.trusted_senders | join(', ') }}" placeholder="you@gmail.com"></label>
-
-  <h5>Schedule (US Eastern)</h5>
-  <fieldset>
-    <label><input type="checkbox" name="edition_pm" {% if 'pm' in values.editions %}checked{% endif %}> Send the evening email (full column)</label>
-    <label><input type="checkbox" name="edition_am" {% if 'am' in values.editions %}checked{% endif %}> Send the morning email (three-minute brief)</label>
-  </fieldset>
-  <div class="grid">
-    <label>Morning cycle <input name="sched_cycle_am" value="{{ values.schedule.cycle_am }}"></label>
-    <label>Morning email <input name="sched_newsletter_am" value="{{ values.schedule.newsletter_am }}"></label>
-    <label>Evening cycle <input name="sched_cycle_pm" value="{{ values.schedule.cycle_pm }}"></label>
-    <label>Evening email <input name="sched_newsletter_pm" value="{{ values.schedule.newsletter_pm }}"></label>
-  </div>
-  <div class="grid">
-    <label>Topic ideas day
-      <select name="sched_weekly_weekday">
-        {% for d in ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'] %}
-        <option value="{{ loop.index0 }}" {% if values.schedule.weekly_weekday == loop.index0 %}selected{% endif %}>{{ d }}</option>{% endfor %}
-      </select></label>
-    <label>Topic ideas time <input name="sched_weekly_time" value="{{ values.schedule.weekly_time }}"></label>
-  </div>
-
-  <h5>Volume and budget</h5>
-  <div class="grid">
-    <label>Threads per cycle <input type="number" name="threads_per_cycle" min="0" max="30" value="{{ values.threads_per_cycle }}"></label>
-    <label>Max threads per topic <input type="number" name="max_threads_per_topic" min="1" max="10" value="{{ values.max_threads_per_topic }}"></label>
-    <label>Min replies <input type="number" name="min_replies" min="0" max="10" value="{{ values.min_replies }}"></label>
-    <label>Max replies <input type="number" name="max_replies" min="0" max="12" value="{{ values.max_replies }}"></label>
-    <label>Daily budget ($) <input type="number" step="0.25" name="daily_budget_usd" value="{{ values.daily_budget_usd }}"></label>
-  </div>
-  <p class="small muted">"Max threads per topic" applies per cycle and to each newsletter; alerts and eBay digests don't count. When the budget runs out, agents stop posting for the day. Alerts and the newsletter still go out.</p>
-
-  <h5>Models</h5>
-  <div class="grid">
-  {% for role, current in values.models.items() %}
-    <label>{{ role }}
-      <select name="model_{{ role }}">{% for m in models %}<option {% if m == current %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
-    {% if loop.index % 4 == 0 %}</div><div class="grid">{% endif %}
   {% endfor %}
+
+  <div class="gh">Budget</div>
+  <div class="srow">
+    <label for="s-bud">Daily budget<small>When it runs out, most model calls stop for the day. Urgent checks and your emails still go out.</small></label>
+    <span class="money">$<input id="s-bud" type="number" step="0.25" min="0" name="daily_budget_usd" value="{{ '%.2f' % values.daily_budget_usd }}"></span>
   </div>
-  <label><input type="checkbox" name="paused" {% if values.paused %}checked{% endif %}> Pause everything (no fetching, posting or emails)</label>
-  <button type="submit">Save settings</button>
+  <div class="srow">
+    <label for="s-pause">Pause everything<small>No fetching or emails</small></label>
+    <input id="s-pause" type="checkbox" role="switch" name="paused" {% if values.paused %}checked{% endif %}>
+  </div>
+  <div class="brow" style="margin-top:14px"><button class="b pri" type="submit">Save</button></div>
 </form>
 
-<h4>Spend</h4>
-<p>Today: <b>${{ '%.2f' % spent }}</b> of ${{ '%.2f' % values.daily_budget_usd }}</p>
-<div class="grid">
-  <table class="compact">
+<div class="gh">Spend</div>
+<p class="srow-help" style="margin-top:0">Today: <b>${{ '%.2f' % spent }}</b> of ${{ '%.2f' % values.daily_budget_usd }}</p>
+<div class="sgrid">
+  <table class="tbl">
     <thead><tr><th>Last 7 days</th><th>$</th></tr></thead>
-    <tbody>{% for day, cost in by_day.items() %}<tr><td>{{ day }}</td><td>{{ '%.2f' % cost }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for day, cost in by_day.items() %}<tr><td>{{ day }}</td><td>{{ '%.2f' % cost }}</td></tr>{% else %}<tr><td class="m">Nothing yet</td><td></td></tr>{% endfor %}</tbody>
   </table>
-  <table class="compact">
-    <thead><tr><th>By purpose (7 days)</th><th>Calls</th><th>$</th></tr></thead>
-    <tbody>{% for purpose, n, cost in by_purpose %}<tr><td>{{ purpose }}</td><td>{{ n }}</td><td>{{ '%.2f' % (cost or 0) }}</td></tr>{% endfor %}</tbody>
+  <table class="tbl">
+    <thead><tr><th>By job (7 days)</th><th>Calls</th><th>$</th></tr></thead>
+    <tbody>{% for purpose, n, cost in by_purpose %}<tr><td>{{ purpose }}</td><td class="m">{{ n }}</td><td>{{ '%.2f' % (cost or 0) }}</td></tr>{% endfor %}</tbody>
   </table>
 </div>
 
-<h4>Recent jobs</h4>
-<table class="compact">
+<div class="gh">Recent jobs</div>
+<div class="sjobs">
+<table class="tbl">
   <thead><tr><th>Job</th><th>Started</th><th>Status</th><th>Result</th></tr></thead>
   <tbody>
   {% for r in runs %}
-  <tr><td>{{ r.job }}</td><td class="small">{{ r.started_at | et }}</td>
+  <tr><td>{{ r.job }}</td><td class="m">{{ r.started_at | et }}</td>
     <td><span class="pill {{ 'ok' if r.status == 'ok' else ('err' if r.status == 'error' else '') }}">{{ r.status }}</span></td>
     <td class="small">{{ r.detail[:300] }}</td></tr>
-  {% else %}<tr><td colspan="4" class="muted">No jobs yet.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="4" class="m">No jobs yet.</td></tr>{% endfor %}
   </tbody>
 </table>
-
-<h4 id="cos">Chief of Staff</h4>
-<p class="small">Shadow mode makes cards for the Desk without emailing them. Live sends the urgent emails, the morning scan (6am, when anything is new), the daily 1:1 (7pm, Monday to Saturday) and the Sunday weekly 1:1, and stops the old board, newsletter and alerts.</p>
-<form method="post" action="/cos/mode" class="btn-row">
-  <select id="cos-mode" name="mode" aria-label="Chief of Staff mode" style="width:auto;margin:0">
-    {% for m, label in [('off', 'Off'), ('shadow', 'Shadow (Desk only)'), ('live', 'Live (emails)')] %}<option value="{{ m }}" {% if cos_mode == m %}selected{% endif %}>{{ label }}</option>{% endfor %}
-  </select>
-  <button type="submit" class="outline">Save</button>
-</form>
-<div class="btn-row" style="margin-top:8px">
-  <form method="post" action="/cos/preview/urgent"><button class="secondary outline" type="submit">Email me a preview: urgent card</button></form>
-  <form method="post" action="/cos/preview/morning"><button class="secondary outline" type="submit">Preview: morning scan</button></form>
-  <form method="post" action="/cos/preview/daily"><button class="secondary outline" type="submit">Preview: daily 1:1</button></form>
-  <form method="post" action="/cos/preview/weekly"><button class="secondary outline" type="submit">Preview: weekly 1:1</button></form>
 </div>
 
-<h4>Backups</h4>
-<p class="small">Render backs up the database itself (see the README). <a href="/settings/backup.json">Download a backup of your setup</a>: topics, sources, personas, settings, wallet, trips, races, reading list and YouTube channels as JSON, without secrets or tokens.</p>
+<div class="gh">Backups</div>
+<p class="srow-help" style="margin-top:0">Render backs up the database itself (see the README). <a href="/settings/backup.json">Download a backup of your setup</a>: topics, sources, settings, instructions, wallet, trips, races, reading list and YouTube channels as JSON, without secrets or tokens.</p>
 
-<h4>Connections</h4>
-<ul class="small">
+<div class="gh">Connections</div>
+<ul class="sconn">
   {% for name, ok in env.items() %}<li>{{ '✅' if ok else '⬜️' }} {{ name }}</li>{% endfor %}
 </ul>
-<p class="small muted">Signed in as {{ user.email }} · <a href="/logout">Sign out</a></p>
+<p class="srow-help">Your profile and Strava have their own pages under Context. <a href="/logout">Sign out</a></p>
+</div>
 {% endblock %}

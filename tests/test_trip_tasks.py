@@ -3,16 +3,14 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import discussion, trips
+from app import trips
 from app.db import init_db, session_scope
 from app.main import app
-from app.models import Thread, Trip, TripItem, TripTask
+from app.models import Trip, TripItem, TripTask
 
 
-def test_trip_task_flow(monkeypatch):
+def test_trip_task_flow():
     init_db()
-    answered = []
-    monkeypatch.setattr(discussion, "respond_to_owner", lambda s, tid: answered.append(tid))
     with session_scope() as s:
         trip = Trip(name="Chicago weekend", destination="Chicago", start_date=trips.today() + timedelta(days=10),
                     end_date=trips.today() + timedelta(days=12))
@@ -27,25 +25,21 @@ def test_trip_task_flow(monkeypatch):
     assert r.status_code == 200
     with session_scope() as s:
         task = s.scalar(select(TripTask).where(TripTask.trip_id == trip_id))
-        assert task.status == "done" and task.picks and task.thread_id == answered[0]
-        thread = s.get(Thread, task.thread_id)
-        assert thread.topic.slug == trips.TASK_SLUG and thread.posts[0].body.startswith("Best dinner")
-        assert "The Langham Chicago" in thread.item.body and "Fake Bistro" in thread.item.body
+        assert task.status == "done" and task.picks and task.thread_id is None
         ideas = list(s.scalars(select(TripItem).where(TripItem.trip_id == trip_id, TripItem.source == "task")))
-        assert ideas and ideas[0].newsletter_id == 0
-        assert ideas[0] not in trips.for_newsletter(s)[1]
+        assert [i.title for i in ideas] == ["Fake Bistro"]
     page = client.get(f"/trips/{trip_id}")
-    assert "Fake Bistro" in page.text and "What the board says" in page.text
+    assert "Fake Bistro" in page.text and "What the board says" not in page.text
 
     client.post(f"/trips/{trip_id}/delete")
-    with session_scope() as s:  # the smoke test expects to seed an empty DB
+    with session_scope() as s:
         assert not s.scalar(select(TripTask.id).where(TripTask.trip_id == trip_id))
-        thread = s.get(Thread, answered[0])
-        topic, item = thread.topic, thread.item
-        s.delete(thread)
-        s.flush()
-        s.delete(item)
-        s.delete(topic)
+        from app.models import Card, Subject
+
+        for c in s.scalars(select(Card).join(Subject, Subject.id == Card.subject_id).where(Subject.key.like("trips:task:%"))):
+            s.delete(c)
+        for subj in s.scalars(select(Subject).where(Subject.key.like("trips:task:%"))):
+            s.delete(subj)
 
 
 def test_board_knowledge_and_plan(monkeypatch):
@@ -64,10 +58,8 @@ def test_board_knowledge_and_plan(monkeypatch):
             picks=[trips._Pick(name="The Shop at NBC Studios", url="https://example.com/nbc")]))
 
     monkeypatch.setattr(llm, "generate", fake_generate)
-    monkeypatch.setattr(discussion, "respond_to_owner", lambda s, tid: None)
     with session_scope() as s:
-        topic = s.scalar(select(Thread.topic_id).limit(1))  # any topic id works for the item
-        from app.models import Item, Topic
+        from app.models import Card, Item, Subject, Topic
 
         t = s.scalar(select(Topic).limit(1))
         if t is None:
@@ -91,15 +83,10 @@ def test_board_knowledge_and_plan(monkeypatch):
         assert trips.task_plan(task).startswith("Sun 10:00") and trips.task_picks(task)[0]["name"].startswith("The Shop")
         trips.run_task(s, task.id)  # redo replaces the earlier picks instead of piling up
         assert len(list(s.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.source == "task")))) == 1
-        assert len(list(s.scalars(select(Thread).where(Thread.topic.has(slug=trips.TASK_SLUG))))) == 1
-        for th in s.scalars(select(Thread).where(Thread.topic.has(slug=trips.TASK_SLUG))):
-            s.delete(th)
-        s.flush()
-        for row in s.scalars(select(Item).where(Item.topic.has(slug=trips.TASK_SLUG))):
-            s.delete(row)
-        tt = s.scalar(select(Topic).where(Topic.slug == trips.TASK_SLUG))
-        if tt:
-            s.delete(tt)
+        for c in s.scalars(select(Card).join(Subject, Subject.id == Card.subject_id).where(Subject.key.like("trips:task:%"))):
+            s.delete(c)
+        for subj in s.scalars(select(Subject).where(Subject.key.like("trips:task:%"))):
+            s.delete(subj)
         for ti in s.scalars(select(TripItem).where(TripItem.trip_id == trip.id)):
             s.delete(ti)
         s.delete(task)
@@ -107,4 +94,3 @@ def test_board_knowledge_and_plan(monkeypatch):
         s.delete(item)
         if t.slug == "kn-test":
             s.delete(t)
-        del topic

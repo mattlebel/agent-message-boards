@@ -79,84 +79,17 @@ def test_public_pages_dont_reveal_the_allowed_domain(monkeypatch):
     assert domain not in r.text
 
 
-def test_email_share_links(monkeypatch):
-    from datetime import datetime, timedelta, timezone
-
-    from sqlalchemy import select
-
+def test_button_links_work_across_services(monkeypatch):
+    """The scheduled job signs email buttons and the web service checks them; their SECRET_KEYs differ."""
     from app import share
-    from app.db import session_scope
-    from app.models import Newsletter, Post, Thread
-    from app.newsletter import send_newsletter
-
-    client, sent = _setup(monkeypatch)
-    with session_scope() as s:
-        a = Thread(title="Holiday Drop thread")
-        b = Thread(title="Other thread")
-        s.add_all([a, b])
-        s.flush()
-        a.posts.append(Post(body="Mystery packs Friday at noon."))
-        a_id, b_id = a.id, b.id
-
-    now = datetime.now(timezone.utc)
-    good = share.make_token(a_id, now + timedelta(hours=24))
-
-    page = client.get(f"/t/{a_id}", params={"k": good})
-    assert page.status_code == 200 and "Holiday Drop thread" in page.text
-    assert "Post reply" not in page.text and "noindex" in page.text
-
-    expired = share.make_token(a_id, now - timedelta(minutes=1))
-    assert "expired" in client.get(f"/t/{a_id}", params={"k": expired}).text
-    assert "expired" in client.get(f"/t/{b_id}", params={"k": good}).text  # key is for another thread
-    assert "expired" in client.get(f"/t/{a_id}", params={"k": good + "x"}).text  # tampered
-    assert client.get(f"/t/{a_id}", follow_redirects=False).headers["location"].startswith("/login")
-
-    # Links get keys at send time, fragments survive, other URLs don't change.
-    base = config.BASE_URL
-    html = f'<a href="{base}/t/{a_id}#p3">x</a> <a href="{base}/t/{a_id}/count">c</a> <a href="https://x.example/t/{a_id}">o</a>'
-    out = share.tokenize_links(html)
-    assert f"{base}/t/{a_id}?k=" in out and out.count("?k=") == 1 and "#p3" in out
-
-    captured = []
-    monkeypatch.setattr(emailer, "send", lambda to, subject, html, text="", scheduled_at="", **kw: captured.append(html) or "id")
-    with session_scope() as s:
-        nl = Newsletter(kind="daily", subject="s", markdown=f"{base}/t/{a_id}", html=f'<a href="{base}/t/{a_id}">t</a>')
-        s.add(nl)
-        s.flush()
-        send_newsletter(s, nl)
-        assert "?k=" not in nl.html  # stored copy keeps plain links
-        nl_id = nl.id
-    # Daily links go through the click redirect, which wraps the share-keyed thread link.
-    import re
-
-    from app import clicks
-    from app.models import Click
-
-    key = re.search(r'/r/([^"]+)"', captured[0]).group(1)
-    target, newsletter_id = clicks.read_key(key)
-    assert f"/t/{a_id}?k=" in target and newsletter_id == nl_id
-    r = client.get(f"/r/{key}", follow_redirects=False)
-    assert r.status_code == 302 and r.headers["location"] == target
-    assert client.get("/r/not-a-real-key", follow_redirects=False).status_code == 404
-    with session_scope() as s:
-        click = s.scalar(select(Click).where(Click.newsletter_id == nl_id))
-        assert click is not None and click.thread_id == a_id
-    with session_scope() as s:  # leave the shared test DB as we found it
-        for t in s.scalars(select(Thread).where(Thread.id.in_([a_id, b_id]))):
-            s.delete(t)
-
-
-def test_share_links_work_across_services(monkeypatch):
-    """The scheduled job signs email links and the web service checks them; their SECRET_KEYs differ."""
-    from datetime import datetime, timedelta, timezone
-
-    from app import share
+    from app.cos import links
 
     init_db()
     monkeypatch.setattr(config, "SECRET_KEY", "cron-has-no-secret-key")
     share._cache["secret"] = None
-    token = share.make_token(42, datetime.now(timezone.utc) + timedelta(hours=24))
+    token = links.make_token(42, "done")
 
     monkeypatch.setattr(config, "SECRET_KEY", "web-service-generated-key")
     share._cache["secret"] = None  # a different process
-    assert share.check_token(42, token) is not None
+    assert links.read_token(token) == (42, "done", "")
+    assert links.read_token(token + "x") is None

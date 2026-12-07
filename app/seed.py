@@ -237,44 +237,6 @@ def _retry_travel_backfill(session: Session) -> str:
     return "travel regions queued for a new archive search"
 
 
-def _cast_of_four(session: Session) -> str:
-    """Bench all but the four members the owner has liked most (and who post most); the four
-    left pick up the benched members' topics so every topic still has someone who cares."""
-    from sqlalchemy import func
-
-    from app.models import Agent, Feedback, Post
-
-    agents = list(session.scalars(select(Agent).where(Agent.active)))
-    if len(agents) <= 4:
-        return "cast already 4 or fewer"
-
-    def standing(a: Agent) -> float:
-        votes = session.scalar(select(func.coalesce(func.sum(Feedback.value), 0))
-                               .join(Post, Feedback.post_id == Post.id).where(Post.agent_id == a.id)) or 0
-        posts = session.scalar(select(func.count(Post.id)).where(Post.agent_id == a.id)) or 0
-        return votes * 2 + posts * 0.1
-
-    agents.sort(key=standing, reverse=True)
-    keep, bench = agents[:4], agents[4:]
-    for a in bench:
-        a.active = False
-    slugs = [t.slug for t in session.scalars(select(Topic).where(Topic.active))]
-    for i, slug in enumerate(slugs):
-        if not any(slug in (a.interests or []) for a in keep):
-            a = keep[i % len(keep)]
-            a.interests = [*(a.interests or []), slug]
-    settings_store_set_threads(session)
-    return f"kept {', '.join('@' + a.handle for a in keep)}; benched {len(bench)}"
-
-
-def settings_store_set_threads(session: Session) -> None:
-    """A saved threads_per_cycle above the new default of 4 comes down to 4."""
-    from app import settings_store
-
-    if int(settings_store.get(session, "threads_per_cycle") or 4) > 4:
-        settings_store.set(session, "threads_per_cycle", 4)
-
-
 def _drop_reddit_sources(session: Session) -> str:
     """The Reddit fetcher is gone; remove Reddit-kind sources and the disabled reddit.com web search."""
     rows = [src for src in session.scalars(select(Source))
@@ -399,7 +361,7 @@ STARTING_INSTRUCTIONS = [
     ("wallet", "Skip business card offers and anything that breaks Chase 5/24 or the one-Sapphire rule."),
     ("trips", "Only mention trips I've planned. Never plan a trip unless I ask."),
     ("running", "\"This week\" and \"last week\" mean calendar weeks, Monday to Sunday."),
-    ("other", "Board members and you are virtual: never offer real-world errands or invent people."),
+    ("other", "You are virtual: never offer real-world errands or invent people."),
 ]
 
 
@@ -421,44 +383,6 @@ def _drop_blocked_pages(session: Session) -> str:
     for src in rows:
         session.delete(src)
     return f"removed {len(rows)} blocked page sources"
-
-
-def _reconsider_recent_items(session: Session) -> str:
-    """The Chief of Staff's first prompt was too strict. Clear its two shadow cards and let it look at the last
-    three days of items again with the recalibrated prompt (shadow mode only; nothing was emailed)."""
-    from datetime import timedelta
-
-    from app import settings_store
-    from app.db import utcnow
-    from app.models import Card, Item, Subject
-
-    if settings_store.get(session, "cos_mode") == "live":
-        return "skipped (live)"
-    for c in session.scalars(select(Card)):
-        session.delete(c)
-    for subj in session.scalars(select(Subject)):
-        session.delete(subj)
-    n = 0
-    for it in session.scalars(select(Item).where(Item.fetched_at >= utcnow() - timedelta(days=3))):
-        if (it.extra or {}).get("cos_seen"):
-            it.extra = {k: v for k, v in it.extra.items() if k != "cos_seen"}
-            n += 1
-    return f"{n} items queued for the Chief of Staff again"
-
-
-def _go_live(session: Session) -> str:
-    """Dec 5, 2026: the owner promoted the Chief of Staff to live. Its emails replace the newsletter, the old board
-    and the old alerts. Anything already on the Desk counts as seen, so the first emails only carry new cards."""
-    from app import settings_store
-    from app.db import utcnow
-    from app.models import Card
-
-    settings_store.set(session, "cos_mode", "live")
-    n = 0
-    for c in session.scalars(select(Card).where(Card.sent_at.is_(None))):
-        c.sent_at = utcnow()
-        n += 1
-    return f"Chief of Staff is live; {n} existing cards marked as already seen"
 
 
 def _daily_note_done(session: Session) -> str:
@@ -542,6 +466,27 @@ def _trip_finds_restart(session: Session) -> str:
         trip.last_researched_at = None
     return f"{n} earlier research finds cleared; research starts over"
 
+OLD_BOARD_SETTINGS = ["newsletter_name", "threads_per_cycle", "max_threads_per_topic", "max_newsletter_threads_per_topic",
+                      "min_replies", "max_replies", "editions", "topic_thresholds", "cos_mode", "app_ideas"]
+
+
+def _retire_old_board_settings(session: Session) -> str:
+    """Dec 7, 2026: the old board is retired (the owner downloaded its archive). Its settings go, and the model
+    list keeps only the jobs that still run. The old tables are dropped separately, a few days later."""
+    from app import settings_store
+    from app.models import Setting
+
+    gone = 0
+    for key in OLD_BOARD_SETTINGS:
+        row = session.get(Setting, key)
+        if row is not None:
+            session.delete(row)
+            gone += 1
+    models = settings_store.get(session, "models") or {}
+    settings_store.set(session, "models", {k: v for k, v in models.items() if k in settings_store.DEFAULTS["models"]})
+    return f"removed {gone} old board settings"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -549,7 +494,6 @@ MIGRATIONS = [
     ("2026-11-13-videos-to-newsletter", _videos_to_newsletter),
     ("2026-11-13-rescore-videos", _rescore_videos),
     ("2026-11-15-retry-travel-backfill", _retry_travel_backfill),
-    ("2026-11-17-cast-of-four", _cast_of_four),
     ("2026-11-17-drop-reddit-sources", _drop_reddit_sources),
     ("2026-11-17-default-races", _default_races),
     ("2026-11-19-no-trip-suggestions", _no_trip_suggestions),
@@ -558,13 +502,12 @@ MIGRATIONS = [
     ("2026-12-01-drop-empty-searches", _drop_empty_searches),
     ("2026-12-04-starting-instructions", _starting_instructions),
     ("2026-12-04-drop-blocked-pages", _drop_blocked_pages),
-    ("2026-12-04-reconsider-recent-items", _reconsider_recent_items),
-    ("2026-12-05-chief-of-staff-live", _go_live),
     ("2026-12-06-daily-note-done", _daily_note_done),
     ("2026-12-07-loosen-and-relook", _loosen_and_relook),
     ("2026-12-07-tidy-first-loose-run", _tidy_first_loose_run),
     ("2026-12-07-wide-open-relook", _wide_open_relook),
     ("2026-12-07-trip-finds-restart", _trip_finds_restart),
+    ("2026-12-07-retire-old-board-settings", _retire_old_board_settings),
 ]
 
 

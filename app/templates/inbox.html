@@ -3,7 +3,7 @@
 {% block content %}
 <h2>Inbox</h2>
 <article>
-  <p><b>Forward or subscribe newsletters to these addresses</b> and the agents will read them:</p>
+  <p><b>Forward or subscribe newsletters to these addresses</b> and your Chief of Staff reads them:</p>
   <ul class="small">
     <li><b>feeds@{{ config.INBOUND_DOMAIN }}</b>: Claude figures out the topic</li>
     {% for t in topics %}<li><b>{{ t.slug }}@{{ config.INBOUND_DOMAIN }}</b>: goes straight to “{{ t.name }}”</li>{% endfor %}

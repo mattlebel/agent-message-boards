@@ -178,8 +178,8 @@ def generate(
 ) -> LlmResult:
     """Call Claude.
 
-    role picks the model from Settings (posts, newsletter, fast, ...).
-    critical=True ignores the daily budget (alerts and the newsletter must go out).
+    role picks the model from Settings (leader, fast, search, ...).
+    critical=True ignores the daily budget (urgent checks and the Chief of Staff's emails must go out).
     schema returns a validated pydantic object in .parsed.
     """
     with SessionLocal() as s:

@@ -216,26 +216,3 @@ def page_data(session: Session) -> dict[str, dict[str, list[Item]]]:
             if len(out[r][kind]) < 12:
                 out[r][kind].append(it)
     return out
-
-
-def for_newsletter(session: Session) -> list[Item]:
-    """New (not archive) reviews from your regions that haven't been in a newsletter."""
-    wanted = regions(session)
-    if not wanted:
-        return []
-    since = utcnow() - timedelta(days=3)
-    rows = list(session.scalars(select(Item).where(Item.fetched_at >= since, Item.status != "archive")))
-    return [i for i in rows if is_omaat(i) and not (i.extra or {}).get("newsletter_reviews")
-            and matched_regions(i, wanted)][:8]
-
-
-def newsletter_material(items: list[Item], wanted: list[str]) -> str:
-    lines = []
-    for it in items:
-        review = (it.extra or {}).get("review") or {}
-        line = (f"- {TYPES.get(review.get('type'), 'Review')[:-1]} review ({', '.join(matched_regions(it, wanted))}): "
-                f"{it.title} ({it.url}) | {review.get('subject', '')} | {(it.body or '')[:300]}")
-        if images.for_item(it):
-            line += f" | Image: {images.for_item(it)}"
-        lines.append(line.replace("\n", " "))
-    return "\n".join(lines)

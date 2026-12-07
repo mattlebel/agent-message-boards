@@ -1,6 +1,6 @@
 """eBay for Inciardi collectors (Browse API, free keys from developer.ebay.com).
 
-Two posts per cycle, which the agents then discuss:
+Two digest items per cycle, which the Chief of Staff reads with everything else:
 - the last 10 sales over $10, highest price first
 - the 10 newest listings, newest first
 

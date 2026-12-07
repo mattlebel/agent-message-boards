@@ -16,7 +16,7 @@ def _cleanup(s, race):
     s.delete(race)
 
 
-def test_research_alerts_and_page(monkeypatch):
+def test_research_cards_and_page(monkeypatch):
     init_db()
     today = races.today()
     opens = today.strftime("%Y-%m-%d")
@@ -44,12 +44,19 @@ def test_research_alerts_and_page(monkeypatch):
         assert races.research(s, race) == 0  # same dates again: updated, not duplicated
         assert len(races.dates_for(s, race)) == 2
 
-        due = {(d.kind, which) for _, d, which in races.due_alerts(s)}
-        assert ("opens", "today") in due and ("closes", "week") in due
-        assert races.send_alerts(s) >= 2 and any("Lottery opens today" in x for x in sent)
-        assert races.due_alerts(s) == [] or all(r.id != race.id for r, _, _ in races.due_alerts(s))
-        assert "Lottery closes" in races.newsletter_material(races.for_newsletter(s, morning=True))
+        # The dates become cards: opening today is urgent (and emailed), closing in 5 days is a decision.
+        from app.cos import leader
+        from app.models import Card, Subject
+
+        made = {c.title: c.kind for c in leader.race_cards(s)}
+        assert made.get("Test City Marathon 2027: Lottery opens today") == "urgent"
+        assert any(t.startswith("Test City Marathon 2027: Lottery closes") and k == "decision" for t, k in made.items())
+        assert leader.race_cards(s) == []  # the same dates don't come back
         race_id = race.id
+        for subj in s.scalars(select(Subject).where(Subject.key.like("races:test-city-marathon-2027:%"))):
+            for c in s.scalars(select(Card).where(Card.subject_id == subj.id)):
+                s.delete(c)
+            s.delete(subj)
 
     page = TestClient(app).get("/races")
     assert page.status_code == 200 and "Test City Marathon 2027" in page.text and "(expected)" in page.text

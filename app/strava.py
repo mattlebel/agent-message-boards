@@ -2,8 +2,8 @@
 
 Connect once from Settings (OAuth, read-only scopes). Each cycle the last six weeks of activities are
 summarized in plain numbers (weekly miles, long runs, races, recent fast efforts) and stored in the
-"strava_summary" setting. wallet.profile_text() adds that summary to the profile, so triage, the
-agents and the newsletter all see it.
+"strava_summary" setting. wallet.profile_text() adds that summary to the profile, so triage and the
+Chief of Staff see it.
 
 Needs STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET (an API application at strava.com/settings/api whose
 Authorization Callback Domain is the app's host). Tokens are kept in the "strava" setting; refresh

@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}The Board{% endblock %}</title>
-  {% if readonly %}<meta name="robots" content="noindex, nofollow">{% endif %}
   <meta name="referrer" content="no-referrer">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
@@ -13,7 +12,7 @@
   <link rel="stylesheet" href="/static/memo.css">
 </head>
 <body>
-{% if user and not readonly %}
+{% if user %}
   {% set open_count = desk_counts.open if desk_counts is defined and desk_counts else none %}
   <div class="topbar-m">
     <button type="button" id="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
@@ -25,7 +24,7 @@
       <a class="brand" href="/">The Board</a>
       <a class="item {% if nav == 'desk' %}on{% endif %}" href="/">Desk {% if open_count %}<small>{{ open_count }}</small>{% endif %}</a>
       <span class="grp">Context</span>
-      <a class="item {% if nav in ('trips', 'trip') %}on{% endif %}" href="/trips">Trips</a>
+      <a class="item {% if nav in ('trips', 'trip', 'travel') %}on{% endif %}" href="/trips">Trips</a>
       <a class="item {% if nav == 'races' %}on{% endif %}" href="/races">Races</a>
       <a class="item {% if nav == 'wallet' %}on{% endif %}" href="/wallet">Wallet</a>
       <a class="item {% if nav == 'reading' %}on{% endif %}" href="/reading">Reading list</a>
@@ -37,8 +36,6 @@
       <span class="grp">System</span>
       <a class="item {% if nav == 'settings' %}on{% endif %}" href="/settings">Settings</a>
       <a class="item {% if nav in ('newsletters', 'newsletter', 'inbox') %}on{% endif %}" href="/newsletters">Email log</a>
-      {% if app_ideas_on %}<a class="item {% if nav == 'changes' %}on{% endif %}" href="/changes">App changes {% if desk_counts is defined and desk_counts and desk_counts.ready_changes %}<small>{{ desk_counts.ready_changes }} ready</small>{% endif %}</a>{% endif %}
-      {% if cos_mode != 'live' %}<a class="item {% if nav in ('board', 'thread', 'agents', 'agent', 'suggestions', 'travel') %}on{% endif %}" href="/board">Old board</a>{% endif %}
       <div class="foot"><a href="/logout">Sign out</a></div>
     </nav>
     <main class="content">

@@ -3,8 +3,8 @@
 Forward anything trip-related to travel-planning@<inbound domain> (or trips@). Claude matches it to a
 trip by destination and dates and pulls out the bookings. Unmatched emails wait in "Unsorted".
 Upcoming trips get researched (web search) when added, then every few days, and twice a day in the last
-45 days. With the Chief of Staff on, each find becomes a card: things to book ahead are decisions, ideas and
-events go to Worth knowing (so they reach the morning scan and the daily 1:1).
+45 days. Each find becomes a card: things to book ahead are decisions, ideas and events go to Worth knowing
+(so they reach the morning scan and the daily 1:1).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, llm, settings_store, style
+from app import config, llm, style
 from app.db import utcnow
 from app.models import Trip, TripItem, TripStop
 
@@ -270,7 +270,7 @@ def research_due_trips(session: Session) -> int:
     return n
 
 
-# --- pages and newsletter -------------------------------------------------------------------------
+# --- pages --------------------------------------------------------------------------------------
 
 
 def items_for(session: Session, trip: Trip) -> dict[str, list[TripItem]]:
@@ -552,41 +552,7 @@ def unsorted(session: Session) -> list[TripItem]:
                                 .order_by(TripItem.id.desc())))
 
 
-def for_newsletter(session: Session) -> tuple[list[Trip], list[TripItem]]:
-    """Trips starting within 45 days (or under way), and their items not yet in a newsletter."""
-    trips = upcoming(session, within_days=45)
-    ids = [t.id for t in trips]
-    fresh = list(session.scalars(select(TripItem).where(
-        TripItem.trip_id.in_(ids or [0]), TripItem.newsletter_id.is_(None), TripItem.dismissed.is_(False))))
-    return trips, fresh
-
-
-def newsletter_material(session: Session, trips: list[Trip], fresh: list[TripItem]) -> str:
-    parts = []
-    for trip in trips:
-        block = f"### {describe(trip)} — {countdown(trip)}"
-        days_out = (trip.start_date - today()).days if trip.start_date else 99
-        if days_out <= 7:
-            bookings = items_for(session, trip)["bookings"]
-            if trip.flights:
-                block += f"\nFlights (from the reader): {trip.flights}"
-            if bookings:
-                block += "\nBookings:\n" + "\n".join(
-                    f"- {KIND_LABELS[b.kind]}: {b.title}{f' ({when_label(b.starts_at)})' if b.starts_at else ''} {b.details}"
-                    for b in bookings)
-        new = [i for i in fresh if i.trip_id == trip.id and i.kind in ("event", "idea")]
-        if new:
-            block += "\nNew ideas and events:\n" + "\n".join(
-                f"- {KIND_LABELS[i.kind]}: {i.title}{f' ({when_label(i.starts_at)})' if i.starts_at else ''} {i.url} | {i.details}"
-                for i in new)
-        parts.append(block)
-    return "\n\n".join(parts)
-
-
 # --- tasks: "go find out X for this trip" -----------------------------------------------------------
-
-TASK_SLUG = "trip-tasks"
-
 
 class _Pick(llm.Lenient):
     name: str = ""
@@ -603,19 +569,6 @@ class _TaskResult(llm.Lenient):
         "For a route, schedule or itinerary request: the plan as short lines, one stop per line, in order, "
         "with day and rough time (e.g. 'Sun 10:00 Guggenheim (walk-in, quick)'). Empty for a simple pick list."))
     picks: list[_Pick] = Field(default_factory=list)
-
-
-def ensure_task_topic(session: Session):
-    from app.models import Topic
-
-    topic = session.scalar(select(Topic).where(Topic.slug == TASK_SLUG))
-    if topic is None:
-        topic = Topic(slug=TASK_SLUG, name="Trip tasks", priority=5,
-                      description="Things the owner asked the board to find out for an upcoming trip. Answer the "
-                                  "request using the research in the material; add only what it supports.")
-        session.add(topic)
-        session.flush()
-    return topic
 
 
 def _trip_context(session: Session, trip: Trip) -> str:
@@ -702,31 +655,21 @@ def task_material(task) -> str:
 
 
 def run_task(session: Session, task_id: int) -> None:
-    """Research the task with web search, save the picks to the trip, and open a board thread on it."""
-    from app import discussion
-    from app.models import Item, Post, Thread, TripTask
-    from app.sources.base import dedupe_key
+    """Research the task with web search, save the picks to the trip; the answer comes to the Desk as a card."""
+    from app.models import TripTask
     from app.wallet import profile_text
 
     task = session.get(TripTask, task_id)
     trip = session.get(Trip, task.trip_id) if task else None
     if task is None or trip is None:
         return
-    # A redo replaces the earlier answer: its picks on the trip, and its board thread.
+    # A redo replaces the earlier answer's picks on the trip.
     old = {p.get("name") for p in task_picks(task)}
     if old:
         for ti in session.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.source == "task",
                                                          TripItem.title.in_(old))):
             session.delete(ti)
-    if task.thread_id:
-        old_thread = session.get(Thread, task.thread_id)
-        if old_thread is not None:
-            old_item = old_thread.item
-            session.delete(old_thread)
-            session.flush()
-            if old_item is not None:
-                session.delete(old_item)
-        task.thread_id = None
+    task.thread_id = None  # old answers had a board thread; the board is gone
     task.summary, task.picks = "", []
     task.status, task.error = "working", ""
     session.commit()
@@ -776,37 +719,12 @@ def run_task(session: Session, task_id: int) -> None:
         session.add(TripItem(trip_id=trip.id, kind="event" if p.kind == "event" else "idea", title=p.name[:500],
                              details=" · ".join(x for x in (p.where, p.why) if x)[:1000],
                              url=p.url if p.url.startswith("http") else "", starts_at=_parse_when(p.when),
-                             source="task",
-                             newsletter_id=0))  # 0 = covered by the task's own thread, not "Upcoming trips"
-    live = settings_store.get(session, "cos_mode") == "live"
-    if live:  # the board agents are retired: the answer comes back on the trip page and as a card, no thread
-        task.status, task.finished_at = "done", utcnow()
-        session.commit()
-        from app.jobs import _cos
-
-        _cos(session, "task_card", task, trip)
-        return
-    topic = ensure_task_topic(session)
-    item = Item(topic_id=topic.id, dedupe_key=dedupe_key(f"trip-task:{task.id}:{utcnow().isoformat()}"),
-                title=f"{trip.name}: {task.text[:200]}",
-                body=(f"{_trip_context(session, trip)}\n\nResearch for the owner's request:\n{task_material(task)}")[:6000],
-                status="discussed", extra={"source_name": f"Trip task for {trip.name}", "source_kind": "trip_task"})
-    session.add(item)
-    session.flush()
-    first = next((ln.strip() for ln in task.text.splitlines() if ln.strip()), "Trip task")
-    title = f"{trip.name}: " + (first if len(first) <= 80 else first[:77].rsplit(" ", 1)[0] + "…")
-    thread = Thread(topic_id=topic.id, item_id=item.id, title=title[:200], by_user=True)
-    session.add(thread)
-    session.flush()
-    thread.posts.append(Post(agent_id=None, body=task.text[:6000]))
-    thread.last_activity_at = utcnow()
-    task.thread_id = thread.id
+                             source="task"))
     task.status, task.finished_at = "done", utcnow()
     session.commit()
     from app.jobs import _cos
 
     _cos(session, "task_card", task, trip)
-    discussion.respond_to_owner(session, thread.id)
 
 
 def tasks_for(session: Session, trip: Trip) -> list:

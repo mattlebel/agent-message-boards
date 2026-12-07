@@ -1,4 +1,4 @@
-"""Admin web app: the board, topics, agents, newsletters, settings."""
+"""The web app: the Desk (app/cos/web.py), topics, trips, races, reading, the email log, settings."""
 
 from __future__ import annotations
 
@@ -12,28 +12,25 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
-import markdown as md
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import (clicks, config, ops, races, strava, discussion, emailer, ingest, jobs, llm, personas, reading, settings_store, share, style,
-                 suggestions, travel, triage, trips, wallet, youtube)
+from app import (config, emailer, ingest, jobs, llm, ops, races, reading, settings_store, strava, style, travel, trips,
+                 wallet, youtube)
 from app.auth import (
     LoginRequired, can_send_link, current_user, email_allowed, make_login_token, peek_login_token,
-    redeem_login_token, require_user, require_user_api, safe_next,
+    redeem_login_token, require_user, safe_next,
 )
 from app.db import get_session, init_db, session_scope, utcnow
 from app.inbound import process_inbound, record_webhook_event
 from app.models import (
-    Agent, Feedback, InboundEmail, Item, JobRun, LlmCall, Newsletter, Post, ReadingItem, Source, Thread, Topic,
-    Race, RaceDate, Trip, TripItem, TripStop, TripTask, WalletCard,
-    TopicSuggestion, YoutubeChannel,
+    InboundEmail, Item, JobRun, LlmCall, Newsletter, Race, RaceDate, ReadingItem, Source, Topic, Trip, TripItem,
+    TripStop, TripTask, WalletCard, YoutubeChannel,
 )
 from app.seed import run_migrations, seed
 from app.sources import KINDS, LIST_FIELDS, NUMERIC_FIELDS
@@ -50,7 +47,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Agent Message Board", docs_url=None, redoc_url=None, lifespan=lifespan)
+app = FastAPI(title="The Board", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 from app.cos.web import router as cos_router  # noqa: E402
 from app.cos import cards as cos_cards  # noqa: E402
@@ -96,20 +93,15 @@ def _ago(dt):
     return f"{int(secs // 86400)}d ago"
 
 
-_URL_RE = re.compile(r"(?<![\(\[<\"'=])(https?://[^\s<>\)\]]+)")
-
-
-def _render_post(text: str) -> str:
-    safe = html_lib.escape(text or "", quote=False)
-    safe = _URL_RE.sub(lambda m: f"[{m.group(1)}]({m.group(1)})", safe)
-    out = md.markdown(safe, extensions=["sane_lists", "nl2br"])
-    out = re.sub(r"@([a-z0-9_]+)", r'<span class="mention">@\1</span>', out)
-    return out.replace("<a ", '<a target="_blank" rel="noopener" ')
+def _model_name(model_id: str) -> str:
+    """claude-sonnet-5-5 -> Sonnet 5.5"""
+    parts = (model_id or "").removeprefix("claude-").split("-")
+    return f"{parts[0].title()} {'.'.join(parts[1:])}".strip() if parts and parts[0] else model_id
 
 
 templates.env.filters["et"] = _et
 templates.env.filters["ago"] = _ago
-templates.env.filters["post"] = _render_post
+templates.env.filters["model_name"] = _model_name
 templates.env.globals["config"] = config
 templates.env.filters["action_word"] = lambda verb: __import__("app.cos.cards", fromlist=["x"]).ACTION_WORDS.get(verb, verb or "")
 templates.env.filters["host"] = lambda url: (__import__("urllib.parse", fromlist=["x"]).urlparse(url or "").hostname or url or "").removeprefix("www.")
@@ -134,13 +126,7 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
         from app.cos import web as cos_web
 
         with session_scope() as s:
-            ctx.setdefault("cos_mode", settings_store.get(s, "cos_mode"))
             ctx.setdefault("desk_counts", cos_web.desk_counts(s))
-            ctx.setdefault("app_ideas_on", bool(settings_store.get(s, "app_ideas")))
-            if ctx.get("nav") and ctx["app_ideas_on"]:
-                from app.cos import ideas as cos_ideas
-
-                cos_ideas.record_view(s, str(ctx["nav"]))
     ctx.setdefault("nav", name.split(".")[0])
     ctx.setdefault("here", request.url.path + (f"?{request.url.query}" if request.url.query else ""))
     return templates.TemplateResponse(request, name, ctx)
@@ -224,176 +210,24 @@ def healthz():
     return PlainTextResponse("ok")
 
 
-# --- the board ------------------------------------------------------------------------
-
-
-@app.get("/board", response_class=HTMLResponse)
-def board(request: Request, topic: str = "", page: int = 1, user=Depends(require_user),
-          session: Session = Depends(get_session)):
-    topics = list(session.scalars(select(Topic).order_by(Topic.priority.desc(), Topic.name)))
-    q = select(Thread).order_by(Thread.last_activity_at.desc())
-    current = None
-    if topic:
-        current = next((t for t in topics if t.slug == topic), None)
-        if current:
-            q = q.where(Thread.topic_id == current.id)
-    per = 30
-    threads = list(session.scalars(q.offset((page - 1) * per).limit(per + 1)))
-    has_more = len(threads) > per
-    threads = threads[:per]
-    counts = dict(session.execute(
-        select(Post.thread_id, func.count(Post.id)).where(Post.thread_id.in_([t.id for t in threads] or [0]))
-        .group_by(Post.thread_id)
-    ).all())
-    since = utcnow() - timedelta(hours=24)
-    stats = {
-        "spent": llm.spent_today(),
-        "budget": settings_store.get(session, "daily_budget_usd"),
-        "posts_24h": discussion.count_posts_since(session, since),
-        "items_24h": session.scalar(select(func.count(Item.id)).where(Item.fetched_at >= since)) or 0,
-        "last_cycle": session.scalar(select(JobRun).where(JobRun.job == "cycle").order_by(JobRun.id.desc())),
-        "agents": session.scalar(select(func.count(Agent.id)).where(Agent.active)) or 0,
-    }
-    return render(request, "board.html", topics=topics, threads=threads, counts=counts, current=current,
-                  page=page, has_more=has_more, stats=stats, nav="board")
-
-
-@app.get("/r/{key}")
-def click_redirect(key: str, session: Session = Depends(get_session)):
-    """Newsletter links pass through here: record the click, then go to the real URL."""
-    found = clicks.read_key(key)
-    if found is None:
-        raise HTTPException(404)
-    url, newsletter_id = found
-    try:
-        clicks.record_email_click(session, url, newsletter_id)
-    except Exception:
-        log.exception("couldn't record click")
-        session.rollback()
-    return RedirectResponse(url, status_code=302)
-
-
-@app.get("/t/{thread_id}", response_class=HTMLResponse)
-def thread_page(request: Request, thread_id: int, k: str = "", session: Session = Depends(get_session)):
-    user = current_user(request)
-    if user is None:
-        # A share link from an email opens this one thread, read-only, until it expires.
-        expires = share.check_token(thread_id, k) if k else None
-        if expires is None:
-            if k:
-                return render(request, "share_expired.html", next=f"/t/{thread_id}", nav="")
-            raise LoginRequired()
-        thread = session.get(Thread, thread_id)
-        if thread is None:
-            raise HTTPException(404)
-        clicks.record_open(session, thread)
-        return render(request, "thread.html", thread=thread, nav="", readonly=True,
-                      share_expires=expires.replace(tzinfo=None))
-    thread = session.get(Thread, thread_id)
-    if thread is None:
-        raise HTTPException(404)
-    clicks.record_open(session, thread)
-    return render(request, "thread.html", thread=thread, nav="board", readonly=False)
-
-
-@app.get("/t/{thread_id}/count")
-def thread_count(thread_id: int, user=Depends(require_user_api), session: Session = Depends(get_session)):
-    n = session.scalar(select(func.count(Post.id)).where(Post.thread_id == thread_id)) or 0
-    return {"count": n}
-
-
-@app.post("/t/{thread_id}/reply")
-def thread_reply(request: Request, background: BackgroundTasks, thread_id: int, body: str = Form(...),
-                 user=Depends(require_user), session: Session = Depends(get_session)):
-    thread = session.get(Thread, thread_id)
-    if thread is None or not body.strip():
-        raise HTTPException(400)
-    thread.posts.append(Post(agent_id=None, body=body.strip()))
-    thread.last_activity_at = utcnow()
-    session.commit()
-    background.add_task(run_bg, discussion.respond_to_owner, thread_id)
-    return back(f"/t/{thread_id}?waiting=1#bottom")
-
-
-@app.post("/threads")
-def new_thread(request: Request, background: BackgroundTasks, topic_id: int = Form(...), title: str = Form(...),
-               body: str = Form(...), user=Depends(require_user), session: Session = Depends(get_session)):
-    thread = Thread(topic_id=topic_id, title=title.strip()[:200], by_user=True)
-    session.add(thread)
-    session.flush()
-    thread.posts.append(Post(agent_id=None, body=body.strip()))
-    session.commit()
-    background.add_task(run_bg, discussion.respond_to_owner, thread.id)
-    return back(f"/t/{thread.id}?waiting=1#bottom")
-
-
-class FeedbackIn(BaseModel):
-    post_id: int
-    value: int
-
-
-class CommentIn(BaseModel):
-    comment: str
-
-
-@app.post("/api/feedback")
-def api_feedback(data: FeedbackIn, user=Depends(require_user_api), session: Session = Depends(get_session)):
-    post = session.get(Post, data.post_id)
-    if post is None or post.agent_id is None or data.value not in (1, -1):
-        raise HTTPException(400)
-    fb = post.feedback
-    if fb is None:
-        fb = Feedback(post_id=post.id, agent_id=post.agent_id, value=data.value)
-        session.add(fb)
-    else:
-        fb.value = data.value
-        fb.updated_at = utcnow()
-    session.commit()
-    return {"id": fb.id, "value": fb.value, "comment": fb.comment}
-
-
-@app.post("/api/feedback/{feedback_id}/comment")
-def api_feedback_comment(feedback_id: int, data: CommentIn, user=Depends(require_user_api),
-                         session: Session = Depends(get_session)):
-    fb = session.get(Feedback, feedback_id)
-    if fb is None:
-        raise HTTPException(404)
-    fb.comment = data.comment.strip()[:2000]
-    fb.updated_at = utcnow()
-    session.commit()
-    return {"ok": True}
-
-
-@app.delete("/api/feedback/{feedback_id}")
-def api_feedback_delete(feedback_id: int, user=Depends(require_user_api), session: Session = Depends(get_session)):
-    fb = session.get(Feedback, feedback_id)
-    if fb:
-        session.delete(fb)
-        session.commit()
-    return {"ok": True}
-
-
 # --- topics & sources ------------------------------------------------------------------
 
 
 @app.get("/topics", response_class=HTMLResponse)
 def topics_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
     topics = list(session.scalars(select(Topic).order_by(Topic.active.desc(), Topic.priority.desc(), Topic.name)))
-    agents = list(session.scalars(select(Agent).where(Agent.active)))
-    return render(request, "topics.html", topics=topics, agents=agents)
+    return render(request, "topics.html", topics=topics)
 
 
-def _assign_topic_bg(session: Session, topic_id: int) -> None:
-    topic = session.get(Topic, topic_id)
-    if topic:
-        personas.assign_topic(session, topic)
+def slugify(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "topic"
 
 
 @app.post("/topics")
-def create_topic(request: Request, background: BackgroundTasks, name: str = Form(...), description: str = Form(""),
+def create_topic(request: Request, name: str = Form(...), description: str = Form(""),
                  priority: int = Form(3), urgent: bool = Form(False), urgent_criteria: str = Form(""),
                  user=Depends(require_user), session: Session = Depends(get_session)):
-    slug, n = suggestions.slugify(name), 2
+    slug, n = slugify(name), 2
     base = slug
     while session.scalar(select(Topic.id).where(Topic.slug == slug)):
         slug, n = f"{base}-{n}", n + 1
@@ -401,7 +235,6 @@ def create_topic(request: Request, background: BackgroundTasks, name: str = Form
                   urgent=urgent, urgent_criteria=urgent_criteria.strip())
     session.add(topic)
     session.commit()
-    background.add_task(run_bg, _assign_topic_bg, topic.id)
     flash(request, f"Added “{topic.name}”. Now add a source or two.")
     return back(f"/topics/{topic.id}")
 
@@ -412,29 +245,17 @@ def topic_page(request: Request, topic_id: int, user=Depends(require_user), sess
     if topic is None:
         raise HTTPException(404)
     items = list(session.scalars(select(Item).where(Item.topic_id == topic.id).order_by(Item.id.desc()).limit(40)))
-    agents = [a for a in session.scalars(select(Agent).where(Agent.active)) if topic.slug in (a.interests or [])]
-    return render(request, "topic.html", topic=topic, items=items, kinds=KINDS, agents=agents, nav="topics",
-                  kinds_json=json.dumps(KINDS), threshold=triage.threshold_for(session, topic))
+    return render(request, "topic.html", topic=topic, items=items, kinds=KINDS, nav="topics",
+                  kinds_json=json.dumps(KINDS))
 
 
 @app.post("/topics/{topic_id}")
 def update_topic(request: Request, topic_id: int, name: str = Form(...), description: str = Form(""),
                  priority: int = Form(3), urgent: bool = Form(False), urgent_criteria: str = Form(""),
-                 active: bool = Form(False), threshold: str = Form(""), user=Depends(require_user),
-                 session: Session = Depends(get_session)):
+                 active: bool = Form(False), user=Depends(require_user), session: Session = Depends(get_session)):
     topic = session.get(Topic, topic_id)
     topic.name, topic.description, topic.priority = name.strip(), description.strip(), priority
     topic.urgent, topic.urgent_criteria, topic.active = urgent, urgent_criteria.strip(), active
-    thresholds = dict(settings_store.get(session, "topic_thresholds") or {})
-    try:
-        value = float(threshold) if threshold.strip() else None
-    except ValueError:
-        value = None
-    if value is None:
-        thresholds.pop(topic.slug, None)  # back to the default (YouTube's default is 5, others 7)
-    else:
-        thresholds[topic.slug] = max(0.0, min(10.0, value))  # stored as entered, even if it's 7
-    settings_store.set(session, "topic_thresholds", thresholds)
     session.commit()
     flash(request, "Saved.")
     return back(f"/topics/{topic_id}")
@@ -453,12 +274,9 @@ def toggle_topic(request: Request, topic_id: int, user=Depends(require_user), se
 def delete_topic(request: Request, topic_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
     topic = session.get(Topic, topic_id)
     if topic:
-        for a in session.scalars(select(Agent)):
-            if topic.slug in (a.interests or []):
-                a.interests = [s for s in a.interests if s != topic.slug]
         session.delete(topic)
         session.commit()
-        flash(request, f"Removed “{topic.name}”. Its threads stay on the board.")
+        flash(request, f"Removed “{topic.name}”.")
     return back("/topics")
 
 
@@ -528,59 +346,7 @@ def fetch_source(request: Request, background: BackgroundTasks, source_id: int, 
     return back(f"/topics/{src.topic_id}")
 
 
-# --- agents ------------------------------------------------------------------------------
-
-
-@app.get("/agents", response_class=HTMLResponse)
-def agents_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
-    agents = list(session.scalars(select(Agent).order_by(Agent.active.desc(), Agent.id)))
-    stats = {}
-    for agent_id, value, n in session.execute(
-        select(Feedback.agent_id, Feedback.value, func.count(Feedback.id)).group_by(Feedback.agent_id, Feedback.value)
-    ):
-        stats.setdefault(agent_id, {"up": 0, "down": 0})["up" if value > 0 else "down"] = n
-    posts = dict(session.execute(select(Post.agent_id, func.count(Post.id)).group_by(Post.agent_id)).all())
-    topics = {t.slug: t.name for t in session.scalars(select(Topic))}
-    return render(request, "agents.html", agents=agents, stats=stats, posts=posts, topics=topics)
-
-
-@app.get("/agents/{handle}", response_class=HTMLResponse)
-def agent_page(request: Request, handle: str, user=Depends(require_user), session: Session = Depends(get_session)):
-    agent = session.scalar(select(Agent).where(Agent.handle == handle))
-    if agent is None:
-        raise HTTPException(404)
-    posts = list(session.scalars(select(Post).where(Post.agent_id == agent.id).order_by(Post.id.desc()).limit(30)))
-    topics = list(session.scalars(select(Topic).order_by(Topic.name)))
-    return render(request, "agent.html", agent=agent, posts=posts, topics=topics, nav="agents")
-
-
-@app.post("/agents/create")
-def create_agents(request: Request, background: BackgroundTasks, count: int = Form(1),
-                  user=Depends(require_user), session: Session = Depends(get_session)):
-    active = session.scalar(select(func.count(Agent.id)).where(Agent.active)) or 0
-    if active < 4:
-        background.add_task(jobs.run_named, "bootstrap")
-        flash(request, "Filling out the cast to 4. Each agent writes its own persona; refresh in a few minutes.")
-    else:
-        for _ in range(max(1, min(count, 3))):
-            background.add_task(run_bg, lambda s: personas.create_persona(s, personas.coverage_gaps(s) or None))
-        flash(request, "A new member is creating their persona. Refresh in a minute.")
-    return back("/agents")
-
-
-@app.post("/agents/{agent_id:int}")
-async def update_agent(request: Request, agent_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
-    form = await request.form()
-    agent = session.get(Agent, agent_id)
-    agent.interests = form.getlist("interests")
-    agent.steering_notes = (form.get("steering_notes") or "").strip()
-    agent.active = form.get("active") == "on"
-    session.commit()
-    flash(request, "Saved.")
-    return back(f"/agents/{agent.handle}")
-
-
-# --- newsletters --------------------------------------------------------------------------
+# --- email log -----------------------------------------------------------------------------
 
 
 @app.get("/newsletters", response_class=HTMLResponse)
@@ -603,16 +369,6 @@ def newsletter_raw(nl_id: int, user=Depends(require_user), session: Session = De
     return HTMLResponse(nl.html if nl else "")
 
 
-@app.post("/newsletters/{nl_id}/send")
-def newsletter_send(request: Request, nl_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
-    from app.newsletter import send_newsletter
-
-    nl = session.get(Newsletter, nl_id)
-    send_newsletter(session, nl)
-    flash(request, f"Sent to {', '.join(emailer.recipients(session))}." if not nl.error else f"Send failed: {nl.error}")
-    return back(f"/newsletters/{nl_id}")
-
-
 # --- reading list ------------------------------------------------------------------------
 
 
@@ -623,17 +379,16 @@ def reading_page(request: Request, user=Depends(require_user), session: Session 
 
 
 @app.post("/reading")
-def reading_add(request: Request, background: BackgroundTasks, links: str = Form(...), discuss: bool = Form(False),
-                instructions: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
-    rows = reading.add_links(session, links, discuss, instructions)
+def reading_add(request: Request, background: BackgroundTasks, links: str = Form(...),
+                user=Depends(require_user), session: Session = Depends(get_session)):
+    rows = reading.add_links(session, links)
     session.commit()
     for r in rows:
         background.add_task(run_bg, reading.process, r.id)
     if not rows:
         flash(request, "No links found. Paste full URLs starting with http:// or https://.")
     else:
-        what = "summarized" + (" and posted for the agents" if discuss else "")
-        flash(request, f"Saved {len(rows)} link{'s' if len(rows) != 1 else ''}. Being {what}; refresh in a minute.")
+        flash(request, f"Saved {len(rows)} link{'s' if len(rows) != 1 else ''}. Being summarized; refresh in a minute.")
     return back("/reading")
 
 
@@ -1066,7 +821,7 @@ def trip_delete(request: Request, trip_id: int, user=Depends(require_user), sess
         for it in session.scalars(select(TripItem).where(TripItem.trip_id == trip_id)):
             session.delete(it)
         for task in session.scalars(select(TripTask).where(TripTask.trip_id == trip_id)):
-            session.delete(task)  # their board threads stay on the board
+            session.delete(task)
         for stop in session.scalars(select(TripStop).where(TripStop.trip_id == trip_id)):
             session.delete(stop)
         session.delete(trip)
@@ -1112,50 +867,6 @@ def travel_save(request: Request, background: BackgroundTasks, regions: str = Fo
     background.add_task(run_bg, lambda s: (travel.classify_new(s), travel.backfill_new_regions(s)))
     flash(request, "Saved. Searching One Mile at a Time for reviews from new regions; refresh in a minute or two.")
     return back("/travel")
-
-
-# --- suggestions -------------------------------------------------------------------------
-
-
-@app.get("/suggestions", response_class=HTMLResponse)
-def suggestions_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
-    rows = list(session.scalars(select(TopicSuggestion).order_by(TopicSuggestion.id.desc()).limit(80)))
-    return render(request, "suggestions.html", rows=rows)
-
-
-@app.get("/s/{token}/add")
-def suggestion_one_click(request: Request, background: BackgroundTasks, token: str, user=Depends(require_user),
-                         session: Session = Depends(get_session)):
-    sug = session.scalar(select(TopicSuggestion).where(TopicSuggestion.token == token))
-    if sug is None:
-        raise HTTPException(404)
-    fresh = sug.status != "added"
-    topic = suggestions.add_from_suggestion(session, sug)
-    if fresh:
-        background.add_task(run_bg, suggestions.first_fetch, topic.id)
-    flash(request, f"Added “{topic.name}”. Its sources are being fetched now; refresh to see what came in.")
-    return back(f"/topics/{topic.id}")
-
-
-@app.post("/suggestions/{sug_id}/add")
-def suggestion_add(request: Request, background: BackgroundTasks, sug_id: int, user=Depends(require_user),
-                   session: Session = Depends(get_session)):
-    sug = session.get(TopicSuggestion, sug_id)
-    fresh = sug.status != "added"
-    topic = suggestions.add_from_suggestion(session, sug)
-    if fresh:
-        background.add_task(run_bg, suggestions.first_fetch, topic.id)
-    flash(request, f"Added “{topic.name}”. Fetching its sources now.")
-    return back("/suggestions")
-
-
-@app.post("/suggestions/{sug_id}/dismiss")
-def suggestion_dismiss(sug_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
-    sug = session.get(TopicSuggestion, sug_id)
-    if sug.status == "pending":
-        sug.status = "dismissed"
-        session.commit()
-    return back("/suggestions")
 
 
 # --- inbox (forwarded newsletters) --------------------------------------------------------
@@ -1266,12 +977,21 @@ def youtube_delete(ch_id: int, user=Depends(require_user), session: Session = De
 # --- settings & jobs -----------------------------------------------------------------------
 
 MODEL_CHOICES = list(llm.PRICES)
+# The model for each job, named for what it does (Settings → How it writes and thinks).
+MODEL_ROLES = [
+    ("leader", "Chief of Staff", "Decides what becomes a card, then checks it"),
+    ("fast", "Quick jobs", "Scoring, sorting emails, checking offers"),
+    ("search", "Web research", "Races, trip reports, web sources"),
+    ("alerts", "Urgent check", "Whether a drop is real and urgent"),
+    ("reading", "Reading summaries", "Links you save"),
+    ("tasks", "Trip tasks", "What you ask about a trip"),
+]
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
-    keys = ["profile", "owner_name", "newsletter_name", "models", "daily_budget_usd", "threads_per_cycle",
-            "max_threads_per_topic", "min_replies", "max_replies", "schedule", "editions", "recipients", "trusted_senders", "paused"]
+    keys = ["models", "daily_budget_usd", "schedule", "recipients", "trusted_senders", "paused"]
     values = {k: settings_store.get(session, k) for k in keys}
     values["style_guide"] = style.guide(session)
     week_ago = utcnow() - timedelta(days=7)
@@ -1295,8 +1015,9 @@ def settings_page(request: Request, user=Depends(require_user), session: Session
     strava_info = {"configured": strava.configured(), "connected": strava.connected(session),
                    "athlete": (settings_store.get(session, "strava") or {}).get("athlete", ""),
                    "summary": settings_store.get(session, "strava_summary") or ""}
-    return render(request, "settings.html", values=values, models=MODEL_CHOICES, by_purpose=by_purpose,
-                  by_day=by_day, runs=runs, env=env, spent=llm.spent_today(), strava=strava_info)
+    return render(request, "settings.html", values=values, models=MODEL_CHOICES, roles=MODEL_ROLES,
+                  by_purpose=by_purpose, by_day=by_day, runs=runs, env=env, spent=llm.spent_today(), strava=strava_info,
+                  days=DAYS)
 
 
 @app.get("/settings/backup.json")
@@ -1305,16 +1026,6 @@ def settings_backup(user=Depends(require_user), session: Session = Depends(get_s
     data = json.dumps(ops.backup(session), indent=2, default=str)
     name = f"board-backup-{utcnow():%Y-%m-%d}.json"
     return Response(data, media_type="application/json",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
-
-
-@app.get("/settings/old-board-archive.zip")
-def old_board_archive(user=Depends(require_user), session: Session = Depends(get_session)):
-    """One-time download of the old board before it's deleted (agents, threads, posts, votes, topic ideas, old emails)."""
-    from app import archive
-
-    name = f"old-board-archive-{utcnow():%Y-%m-%d}.zip"
-    return Response(archive.build(session), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
@@ -1361,23 +1072,16 @@ def strava_refresh(request: Request, user=Depends(require_user), session: Sessio
 @app.post("/settings")
 async def save_settings(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
     form = await request.form()
-    if "profile" in form:  # the profile now lives on its own page; Settings no longer sends it
-        settings_store.set(session, "profile", (form.get("profile") or "").strip())
     guide_text = (form.get("style_guide") or "").strip()
     # Store blank when it matches the built-in rules, so future improvements to them still apply.
     settings_store.set(session, "style_guide",
                        "" if guide_text == style.DEFAULT_STYLE_GUIDE.strip() else guide_text)
-    for key in ("owner_name", "newsletter_name"):
-        if key in form:
-            settings_store.set(session, key, (form.get(key) or "").strip() or settings_store.DEFAULTS[key])
     settings_store.set(session, "models", {
         role: form.get(f"model_{role}") for role in settings_store.DEFAULTS["models"]
         if form.get(f"model_{role}") in MODEL_CHOICES
     })
     try:
         settings_store.set(session, "daily_budget_usd", float(form.get("daily_budget_usd") or 3))
-        for key in ("threads_per_cycle", "max_threads_per_topic", "min_replies", "max_replies"):
-            settings_store.set(session, key, int(form.get(key) or settings_store.DEFAULTS[key]))
     except ValueError:
         flash(request, "Numbers please.")
         return back("/settings")
@@ -1393,7 +1097,6 @@ async def save_settings(request: Request, user=Depends(require_user), session: S
     settings_store.set(session, "recipients", recips)
     trusted = [r.strip().lower() for r in re.split(r"[,\s]+", form.get("trusted_senders") or "") if "@" in r]
     settings_store.set(session, "trusted_senders", trusted)
-    settings_store.set(session, "editions", [e for e in ("am", "pm") if form.get(f"edition_{e}") == "on"])
     settings_store.set(session, "paused", form.get("paused") == "on")
     session.commit()
     flash(request, "Settings saved.")
@@ -1401,14 +1104,11 @@ async def save_settings(request: Request, user=Depends(require_user), session: S
 
 
 @app.post("/jobs/{name}")
-def run_job_now(request: Request, background: BackgroundTasks, name: str, edition: str = Form("pm"),
-                user=Depends(require_user)):
-    if name not in {"cycle", "hot", "newsletter", "weekly", "triage"}:
+def run_job_now(request: Request, background: BackgroundTasks, name: str, user=Depends(require_user)):
+    labels = {"cycle": "Checking everything (fetching, scoring, research and new cards)",
+              "hot": "Checking urgent sources", "triage": "Scoring new items"}
+    if name not in labels:
         raise HTTPException(404)
-    args = (edition,) if name == "newsletter" else ()
-    background.add_task(jobs.run_named, name, *args)
-    labels = {"cycle": "Fetching, triaging and discussing", "hot": "Checking urgent sources",
-              "newsletter": "Writing and sending the newsletter", "weekly": "Finding new topic ideas",
-              "triage": "Scoring new items"}
+    background.add_task(jobs.run_named, name)
     flash(request, f"{labels[name]} in the background. Check back in a few minutes (see “Recent jobs” below).")
     return back(request.headers.get("referer") or "/settings")

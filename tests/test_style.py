@@ -35,31 +35,6 @@ def test_long_form_allows_headings():
     assert style.find_tropes(md) != []
 
 
-def test_write_revises_once_when_tropes_found(monkeypatch):
-    from app import discussion, llm
-    from app.db import init_db, session_scope
-    from app.models import Agent
-
-    init_db()
-    calls = []
-
-    def fake_generate(**kw):
-        calls.append(kw["purpose"])
-        body = "Great point! Let's dive in." if len(calls) == 1 else "Line was 40 deep at 7am."
-        return llm.LlmResult(text=body, parsed=discussion._Reply(body=body))
-
-    monkeypatch.setattr(llm, "generate", fake_generate)
-    with session_scope() as s:
-        agent = Agent(handle="tester_style", display_name="T")
-        s.add(agent)
-        s.flush()
-        out = discussion._write(s, agent, purpose="reply", user="u", schema=discussion._Reply,
-                                critical=False, fake=None, max_tokens=100)
-        s.delete(agent)
-    assert calls == ["reply", "reply_revise"]
-    assert out.body == "Line was 40 deep at 7am."
-
-
 def test_websearch_drops_blocked_domains(monkeypatch):
     import pytest
 
@@ -86,66 +61,6 @@ def test_websearch_drops_blocked_domains(monkeypatch):
     only_reddit = Source(kind="websearch", name="y", config={"query": "q", "domains": "reddit.com/r/runnyc"})
     with pytest.raises(SourceError, match="can't read reddit.com"):
         web.fetch_websearch(only_reddit, None)
-
-
-def test_suggestions_accept_null_fields():
-    from app.suggestions import _source_config, _Suggestions
-
-    raw = {"suggestions": [{
-        "name": "Track miles", "description": "d", "why": "w", "urgent": None,
-        "sources": [{"kind": "rss", "name": "Feed", "url": "https://x.example/feed", "subreddit": None, "query": None},
-                    {"kind": "websearch", "name": "Search", "url": None, "query": "road mile races"}],
-    }]}
-    parsed = _Suggestions.model_validate(raw)
-    s = parsed.suggestions[0]
-    assert s.urgent is False
-    assert _source_config(s.sources[0]) == {"url": "https://x.example/feed"}
-    assert _source_config(s.sources[1]) == {"query": "road mile races"}
-
-
-def test_bootstrap_skips_a_refused_persona(monkeypatch):
-    from app import llm, personas
-    from app.db import init_db, session_scope
-    from app.models import Agent
-
-    init_db()
-    real = personas.create_persona
-    calls = {"n": 0}
-
-    def flaky(session, needs_voices_for=None):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            raise llm.LlmError("model declined (persona)")
-        return real(session, needs_voices_for)
-
-    monkeypatch.setattr(personas, "create_persona", flaky)
-    with session_scope() as s:
-        for a in s.scalars(personas.select(Agent)):
-            a.active = False
-        s.flush()
-        personas.bootstrap(s, count=3, max_total=3)
-        assert len(list(s.scalars(personas.select(Agent).where(Agent.active)))) == 3
-        for a in s.scalars(personas.select(Agent)):
-            s.delete(a)
-
-
-def test_reply_can_pass(monkeypatch):
-    from app import discussion, llm
-    from app.db import init_db, session_scope
-    from app.models import Agent, Thread
-
-    init_db()
-    monkeypatch.setattr(llm, "generate",
-                        lambda **kw: llm.LlmResult(text="", parsed=discussion._Reply(skip=True)))
-    with session_scope() as s:
-        agent = Agent(handle="passer", display_name="P")
-        thread = Thread(title="t")
-        s.add_all([agent, thread])
-        s.flush()
-        assert discussion.add_reply(s, thread, agent=agent) is None
-        assert thread.posts == []
-        s.delete(thread)
-        s.delete(agent)
 
 
 def test_manually_fetched_urgent_items_get_alert_checked():
@@ -182,26 +97,30 @@ def test_headline_counted_lists():
     assert any("counted-list" in t for t in style.find_tropes(md, long_form=True))
 
 
-def test_polish_rewrites_a_newsletter_subject(monkeypatch):
-    from app import llm
-    from app.newsletter import _Edition
+def test_polish_rewrites_a_headline(monkeypatch):
+    from pydantic import BaseModel
 
-    draft = _Edition(subject="Fifteen prints, five per pack, two packs, zero prices", preheader="p",
-                     markdown="## Mystery packs\n\nThey go on sale Friday at noon.")
+    from app import llm
+
+    class _Draft(BaseModel):
+        title: str = ""
+        body: str = ""
+
+    draft = _Draft(title="Fifteen prints, five per pack, two packs, zero prices",
+                   body="They go on sale Friday at noon.")
     calls = []
 
     def fake_generate(**kw):
         calls.append(kw["purpose"])
-        return llm.LlmResult(text="", parsed=draft.model_copy(update={"subject": "The mystery pack math"}))
+        return llm.LlmResult(text="", parsed=draft.model_copy(update={"title": "The mystery pack math"}))
 
     monkeypatch.setattr(llm, "generate", fake_generate)
-    out = style.polish(draft, purpose="newsletter", role="newsletter", system="s", user="u", long_form=True)
-    assert calls == ["newsletter_revise"] and out.subject == "The mystery pack math"
+    out = style.polish(draft, purpose="reading_summary", role="reading", system="s", user="u")
+    assert calls == ["reading_summary_revise"] and out.title == "The mystery pack math"
 
     calls.clear()
-    clean = draft.model_copy(update={"subject": "The mystery pack math"})
-    assert style.polish(clean, purpose="newsletter", role="newsletter", system="s", user="u",
-                        long_form=True) is clean
+    clean = draft.model_copy(update={"title": "The mystery pack math"})
+    assert style.polish(clean, purpose="reading_summary", role="reading", system="s", user="u") is clean
     assert calls == []
 
 
@@ -235,24 +154,10 @@ def test_google_news_cleanup_runs_once():
         s.delete(topic)
 
 
-def test_failing_sources_footer_and_haiku_override(monkeypatch):
+def test_websearch_haiku_override(monkeypatch):
     from app import llm
-    from app.db import init_db, session_scope
-    from app.models import Source, Topic
-    from app.newsletter import failing_sources_note
+    from app.models import Source
     from app.sources import web
-
-    init_db()
-    with session_scope() as s:
-        topic = Topic(slug="footer-test", name="Footer")
-        s.add(topic)
-        s.flush()
-        s.add(Source(topic_id=topic.id, kind="page_watch", name="Wirecutter deals page",
-                     last_error="SourceError: HTTP 403 from https://www.nytimes.com/wirecutter/deals/"))
-        s.flush()
-        note = failing_sources_note(s)
-        assert "Wirecutter deals page (HTTP 403 from" in note and "SourceError" not in note
-        s.delete(topic)
 
     seen = {}
 
@@ -264,30 +169,6 @@ def test_failing_sources_footer_and_haiku_override(monkeypatch):
     src = Source(kind="websearch", name="x", config={"query": "q", "model": "claude-haiku-5-5"})
     web.fetch_websearch(src, None)
     assert seen["model"] == "claude-haiku-5-5"
-
-
-def test_newsletter_gets_an_editor_pass(monkeypatch):
-    from app import llm
-    from app.newsletter import _Edition
-
-    draft = _Edition(subject="s", preheader="p", markdown="## Things\n\nA long, winding section.")
-    calls = []
-
-    def fake_generate(**kw):
-        calls.append((kw["purpose"], kw["role"]))
-        assert "Zinsser" in kw["system"] and "wayfinding" in kw["system"]
-        return llm.LlmResult(text="", parsed=draft.model_copy(update={"markdown": "## What to do\n\nShorter."}))
-
-    monkeypatch.setattr(llm, "generate", fake_generate)
-    out = style.edit(draft, purpose="newsletter", voice="Money Stuff parody")
-    assert calls == [("newsletter_edit", "editor")]
-    assert out.markdown.startswith("## What to do")
-
-    def broken(**kw):
-        raise llm.LlmError("down")
-
-    monkeypatch.setattr(llm, "generate", broken)
-    assert style.edit(draft, purpose="newsletter") is draft  # a failed edit keeps the draft
 
 
 def test_offline_offers_are_flagged():
