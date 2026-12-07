@@ -58,7 +58,7 @@ def desk(request: Request, tab: str = "open", user=Depends(require_user), sessio
         rows = [session.get(Card, s.last_card_id) for s in subs if s.last_card_id]
         rows = [c for c in rows if c is not None]
     elif tab == "done":
-        rows = list(session.scalars(select(Card).where(Card.status == "acted", Card.action_taken.in_(["done", "good", "less", "task", "more"]),
+        rows = list(session.scalars(select(Card).where(Card.status == "acted", Card.action_taken.in_(["done", "good", "plan", "tobook", "less", "task", "more"]),
                                                        Card.acted_at >= utcnow() - timedelta(days=30))
                                     .order_by(Card.acted_at.desc()).limit(60)))
     else:
@@ -123,7 +123,8 @@ def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: 
         counts = desk_counts(session)
         return JSONResponse({"message": message, "goto": goto or "", "undo": verb not in ("undo", "unmute"),
                              "ask": verb in cards.ASK_WHY, "reasons": _reasons(card, verb) if verb in cards.ASK_WHY else [],
-                             "title": card.title, "counts": {k: counts[k] for k in ("open", "worth", "snoozed")}})
+                             "title": card.title, "counts": {k: counts[k] for k in ("open", "worth", "snoozed")},
+                             "line": (card.undo or {}).get("trip", {}).get("line") if verb in ("plan", "tobook", "done") else None})
     if goto:
         return RedirectResponse(goto, status_code=303)
     back = _safe_back(back)

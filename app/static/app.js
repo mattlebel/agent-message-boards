@@ -204,14 +204,34 @@ document.addEventListener("click", (ev) => {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, undo ? 8000 : 4000);
   };
-  const undoer = (id, item) => async () => {
+  const bump = (key, by) => {  // trip page tab counts ("To book 2", "Ideas 6")
+    const el = desk.querySelector(`[data-n="${key}"]`);
+    if (el) el.textContent = String(Math.max(0, (parseInt(el.textContent, 10) || 0) + by));
+  };
+  // "Add to Fri Jan 15" on the trip page: the line appears on that day (or under "Not on a day yet")
+  const addLine = (line) => {
+    if (!line || !line.title) return null;
+    const box = desk.querySelector(line.day ? `[data-day="${line.day}"] [data-lines]` : "[data-unplaced] [data-lines]");
+    if (!box) return null;
+    const row = document.createElement("div");
+    row.className = "ln hl";
+    const t = document.createElement("i");
+    t.textContent = line.time || "";
+    const s = document.createElement("span");
+    s.textContent = line.title;
+    row.append(t, s);
+    box.appendChild(row);
+    return row;
+  };
+  const undoer = (url, item, after) => async () => {
     hideToast();
     if (dlg.open) dlg.close();
     const fd = new FormData();
     fd.append("verb", "undo");
     try {
-      const j = await post(`/cards/${id}/act`, fd);
+      const j = await post(url, fd);
       restore(item);
+      if (after) after();
       setCounts(j.counts);
       showToast(j.message, null);
     } catch (e) {
@@ -249,10 +269,11 @@ document.addEventListener("click", (ev) => {
 
   desk.addEventListener("submit", async (ev) => {
     const form = ev.target;
-    const m = (form.getAttribute("action") || "").match(/^\/cards\/(\d+)\/act$/);
+    const action = form.getAttribute("action") || "";
+    const m = action.match(/^\/(cards|trip-items)\/(\d+)\/act$/);
     if (!m) return;
     ev.preventDefault();
-    const id = m[1];
+    const id = m[1] === "cards" ? m[2] : null;  // the "why" box only applies to cards
     const item = form.closest("[data-item]");
     const menu = form.closest("details.dots");
     if (menu) menu.open = false;
@@ -270,8 +291,21 @@ document.addEventListener("click", (ev) => {
     buttons.forEach((b) => { b.disabled = false; });
     leave(item);
     setCounts(j.counts);
-    const undo = j.undo ? undoer(id, item) : null;
-    if (j.ask) askWhy(id, j, undo);
+    const idea = item && item.hasAttribute("data-idea");
+    const verb = (form.querySelector("[name=verb]") || {}).value;
+    const added = addLine(j.line);
+    const booked = j.line && j.line.tobook;
+    if (idea) bump("ideas", -1);
+    if (booked) bump("book", 1);
+    if (item && item.closest("[data-booklist]") && verb !== "undo") bump("book", -1);
+    const after = () => {
+      if (added) added.remove();
+      if (idea) bump("ideas", 1);
+      if (booked) bump("book", -1);
+      if (item && item.closest("[data-booklist]")) bump("book", 1);
+    };
+    const undo = j.undo ? undoer(action, item, after) : null;
+    if (j.ask && id) askWhy(id, j, undo);
     else showToast(j.message, undo);
   });
 })();

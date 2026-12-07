@@ -419,12 +419,15 @@ def trip_cards(session: Session) -> list[Card]:
 TRIP_REASONS = ["Already booked", "Not our thing", "No room in the plan"]
 
 
-def trip_finds(session: Session, trip, found: list) -> list[Card]:
+def trip_finds(session: Session, trip, found: list, rows: list | None = None) -> list[Card]:
     """Trip research finds become cards, checked like any other: things to book ahead are decisions
-    (Booked it / Remind me / Not for us), events and ideas go to Worth knowing."""
+    (Booked it / Remind me / Not for us); events and ideas go to Worth knowing with "Add to <day>", plus
+    "To book only" when they need booking, and "Not for us"."""
     from app import trips
 
     today = _today()
+    rows = rows or [None] * len(found)
+    item_by_title = {r.title: r for r in rows if r is not None}
     proposals = []
     for f in found:
         decision = f.kind == "book"
@@ -443,11 +446,18 @@ def trip_finds(session: Session, trip, found: list) -> list[Card]:
     for p, notes in check(session, proposals, material):
         decision = p.verdict == "decision"
         happens = _day((p.facts or {}).get("when", ""))
+        item = item_by_title.get(p.subject[:500])
         if decision:
             remind = _day(p.remind_on, hour=9)
             later = ({"verb": "snooze", "label": f"Remind me {remind:%b %-d}", "arg": remind.strftime("%Y-%m-%d")}
                      if remind and remind.date() > today.date() else {"verb": "snooze", "label": "Remind me tomorrow", "arg": "1d"})
             actions = [{"verb": "done", "label": "Booked it"}, later, {"verb": "mute", "label": "Not for us"}]
+        elif item is not None:
+            day = item.starts_at
+            actions = ([{"verb": "plan", "label": f"Add to {day:%a %b %-d}" if day else "Add to plan",
+                         "arg": f"{day:%Y-%m-%d}" if day else ""}]
+                       + ([{"verb": "tobook", "label": "To book only"}] if trips.NEEDS_BOOKING in (item.details or "") else [])
+                       + [{"verb": "mute", "label": "Not for us"}])
         else:
             actions = None  # Thanks / Less like this
         card = cards.propose(
@@ -456,7 +466,7 @@ def trip_finds(session: Session, trip, found: list) -> list[Card]:
             actions=actions,
             how={"why": p.why or f"Research for {trip.name}.", "facts": [f"{k}: {v}" for k, v in (p.facts or {}).items()]
                  + [trips.describe(trip)], "sources": p.sources[:3], "checks": notes + ["Researched with web search"],
-                 "reasons": TRIP_REASONS},
+                 "reasons": TRIP_REASONS, "trip_item_id": item.id if item is not None else None},
             expires_at=happens or (trip.start_date if decision else (trip.end_date or trip.start_date)),
         )
         if card is not None:

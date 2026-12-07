@@ -1,112 +1,212 @@
 {% extends "base.html" %}
+{% from "macros.html" import cos_card, inplace_ui with context %}
 {% block title %}{{ trip.name }}{% endblock %}
-{% block content %}
-<p class="muted"><a href="/trips">Trips</a> › {{ trip.name }}</p>
-<div class="btn-row" style="justify-content: space-between;">
-  <h2 style="margin:0;">{{ trip.name }}</h2>
-  <span class="pill">{{ countdown(trip) }}</span>
-</div>
-<p class="muted">{{ trip.destination }} · {{ when_label(trip.start_date) }}{% if trip.end_date and trip.end_date != trip.start_date %} to {{ when_label(trip.end_date) }}{% endif %}</p>
 
-<article id="tasks">
-  <h5 style="margin-bottom:.4rem;">Give the board a task</h5>
-  <form method="post" action="/trips/{{ trip.id }}/task">
-    <textarea name="text" rows="3" required placeholder="Find the best places for dinner Sunday night for the two of us near the hotel. We've liked Neptune Oyster and Giulia."></textarea>
-    <button type="submit">Send to the board</button>
-  </form>
-  <p class="small muted" style="margin:0;">The board researches it with what it knows about this trip (dates, where you're staying, flights, your notes), {% if cos_mode == 'live' %}adds the picks to this trip, and sends the answer to your Desk as a card.{% else %}posts the answer as a thread the agents discuss, adds the picks to this trip, and the next newsletter leads with it.{% endif %}</p>
-  {% for t in tasks %}
-  <hr>
-  <p style="margin-bottom:.3rem;"><b>{{ t.text }}</b></p>
-  {% if t.status == 'working' %}
-  <p class="small muted" data-refresh>Working on it…</p>
-  {% elif t.status == 'error' %}
-  <p class="small" style="color:#b91c1c">That didn't work: {{ t.error }}</p>
-  <form method="post" action="/trip-tasks/{{ t.id }}/retry"><button class="outline secondary" type="submit">Try again</button></form>
-  {% else %}
-  {% if t.summary %}<p class="small">{{ t.summary }}</p>{% endif %}
-  {% set plan = task_plan(t) %}
-  {% if plan %}<pre class="small" style="white-space: pre-wrap; margin-bottom:.6rem;">{{ plan }}</pre>{% endif %}
-  <ul class="small">
-    {% for p in task_picks(t) %}
-    <li>{% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener"><b>{{ p.name }}</b></a>{% else %}<b>{{ p.name }}</b>{% endif %}{% if p.where %} <span class="muted">· {{ p.where }}</span>{% endif %}{% if p.when %} <span class="muted">· {{ p.when }}</span>{% endif %}
-      {% if p.why %}<div class="muted">{{ p.why }}</div>{% endif %}</li>
-    {% endfor %}
-  </ul>
-  <div class="btn-row">
-    {% if t.thread_id %}<a class="small" href="/t/{{ t.thread_id }}">What the board says →</a>{% endif %}
-    <form method="post" action="/trip-tasks/{{ t.id }}/retry"><button class="outline secondary" type="submit" title="Research it again from scratch">Redo</button></form>
+{% macro idea_box(i, mark) -%}
+{# An idea or event not in the plan yet. Buttons go through its card when it came with one, so the Desk and emails agree. #}
+{% set act = '/cards/%d/act' % i.card.id if i.card else '/trip-items/%d/act' % i.item.id %}
+{% set details = (i.item.details or '') | replace(' · ' ~ needs_booking, '') | replace(needs_booking, '') %}
+<div class="idea" data-item data-idea>
+  <span class="mk">{{ mark }}{% if i.item.kind == 'event' %} · EVENT{% endif %}</span>
+  <p>{% if i.item.url %}<a href="{{ i.item.url }}" target="_blank" rel="noopener noreferrer">{{ i.item.title }}</a>{% else %}{{ i.item.title }}{% endif %}</p>
+  {% if details %}<small>{{ details }}</small>{% endif %}
+  <div class="brow">
+    <form method="post" action="{{ act }}"><input type="hidden" name="verb" value="plan"><input type="hidden" name="arg" value="{{ i.day.strftime('%Y-%m-%d') if i.day else '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b pri" type="submit">{{ i.label }}</button></form>
+    {% if i.needs_booking %}<form method="post" action="{{ act }}"><input type="hidden" name="verb" value="tobook"><input type="hidden" name="back" value="{{ here }}"><button class="b" type="submit">To book only</button></form>{% endif %}
+    <form method="post" action="{{ act }}"><input type="hidden" name="verb" value="{{ 'mute' if i.card else 'dismiss' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b" type="submit">Not for us</button></form>
   </div>
-  {% endif %}
-  {% endfor %}
-</article>
-
-<h4>Logistics</h4>
-{% if trip.flights %}<p class="small"><b>Flights:</b> {{ trip.flights }}</p>{% endif %}
-<table class="compact">
-  <tbody>
-  {% for b in items.bookings %}
-  <tr><td style="white-space:nowrap" class="small">{{ when_label(b.starts_at) }}</td>
-    <td><b>{{ kind_labels[b.kind] }}:</b> {% if b.url %}<a href="{{ b.url }}" target="_blank" rel="noopener">{{ b.title }}</a>{% else %}{{ b.title }}{% endif %}
-      {% if b.details %}<div class="small muted">{{ b.details }}</div>{% endif %}</td>
-    <td><form class="inline-form" method="post" action="/trip-items/{{ b.id }}/dismiss"><button class="secondary outline" type="submit">Remove</button></form></td></tr>
-  {% else %}
-  <tr><td class="muted small">No bookings yet. Forward confirmations to travel-planning@{{ config.INBOUND_DOMAIN }}.</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-
-<div class="btn-row" style="justify-content: space-between;">
-  <h4 style="margin:0;">Events during the trip</h4>
-  <form method="post" action="/trips/{{ trip.id }}/research"><button class="outline" type="submit">Find more ideas now</button></form>
+  {% if i.needs_booking %}<small class="hint">Needs tickets or a reservation: adding it also puts it on To book, with a reminder.</small>{% endif %}
 </div>
-<ul class="threads">
-  {% for e in items.events %}
-  <li><div style="flex:1"><b>{{ when_label(e.starts_at) }}</b> · {% if e.url %}<a href="{{ e.url }}" target="_blank" rel="noopener">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}
-    {% if e.details %}<div class="meta">{{ e.details }}</div>{% endif %}</div>
-    <form class="inline-form" method="post" action="/trip-items/{{ e.id }}/dismiss"><button class="secondary outline" type="submit">Not for me</button></form></li>
-  {% else %}<li class="muted small">Nothing yet. The board looks every few days, and daily in the final week.</li>{% endfor %}
-</ul>
+{%- endmacro %}
 
-<h4>Ideas</h4>
-<ul class="threads">
-  {% for e in items.ideas %}
-  <li><div style="flex:1">{% if e.url %}<a href="{{ e.url }}" target="_blank" rel="noopener">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}
-    {% if e.details %}<div class="meta">{{ e.details }}</div>{% endif %}</div>
-    <form class="inline-form" method="post" action="/trip-items/{{ e.id }}/dismiss"><button class="secondary outline" type="submit">Not for me</button></form></li>
-  {% else %}<li class="muted small">Nothing yet.</li>{% endfor %}
-</ul>
+{% macro line(r, show_date=False) -%}
+<div class="ln {% if r.kind == 'plan' %}hl{% endif %}" data-item>
+  <i>{% if show_date and r.starts_at %}{{ when_label(r.starts_at) }}{% else %}{{ time_label(r.starts_at) }}{% endif %}</i>
+  <span>{% if r.kind in booking_kinds %}<span class="k">{{ kind_labels[r.kind] | upper }}</span>{% endif %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</span>
+  <form method="post" action="/trip-items/{{ r.id }}/act"><input type="hidden" name="verb" value="dismiss"><input type="hidden" name="back" value="{{ here }}"><button class="x" type="submit" title="Remove from the plan" aria-label="Remove {{ r.title }}">×</button></form>
+</div>
+{%- endmacro %}
 
-{% if reviews %}
-<h4>One Mile at a Time reviews for {{ trip.destination }}</h4>
-<ul class="small">{% for r in reviews %}<li><a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.title }}</a></li>{% endfor %}</ul>
+{% block content %}
+<div class="trip-page">
+<p class="crumb"><a href="/trips">Trips</a> › {{ trip.name }}</p>
+<div class="trip-head"><h2>{{ trip.name }}</h2><span class="pill">{{ countdown(trip) }}</span></div>
+<p class="sub">{% if trip.destination %}{{ trip.destination }} · {% endif %}{{ when_label(trip.start_date) }}{% if trip.end_date and trip.end_date != trip.start_date %} to {{ when_label(trip.end_date) }}{% endif %}</p>
+
+{% if stops %}
+<div class="route" aria-label="Route">{% for st in stops %}<span class="stop {% if here_stop and st.id == here_stop.id %}now{% endif %}"><b>{{ st.city }}</b>{{ stop_dates(st) }}</span>{% endfor %}</div>
 {% endif %}
 
-<h4>Notes</h4>
-<ul class="small">{% for n in items.notes %}<li>{% if n.url %}<a href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}{% if n.details %} <span class="muted">{{ n.details }}</span>{% endif %}</li>{% endfor %}</ul>
-<form method="post" action="/trips/{{ trip.id }}/note" class="grid">
-  <input name="title" placeholder="Add a note" required>
-  <input name="url" placeholder="Link (optional)">
-  <button type="submit" class="outline">Add</button>
-</form>
-
-<details>
-  <summary role="button" class="secondary outline">Edit trip</summary>
-  <form method="post" action="/trips/{{ trip.id }}">
-    <div class="grid">
-      <label>Name <input name="name" value="{{ trip.name }}" required></label>
-      <label>Destination <input name="destination" value="{{ trip.destination }}"></label>
-    </div>
-    <div class="grid">
-      <label>Start <input type="date" name="start_date" value="{{ trip.start_date.strftime('%Y-%m-%d') if trip.start_date }}"></label>
-      <label>End <input type="date" name="end_date" value="{{ trip.end_date.strftime('%Y-%m-%d') if trip.end_date }}"></label>
-    </div>
-    <label>Flights <textarea name="flights" rows="2">{{ trip.flights }}</textarea></label>
-    <label>Notes for the planner <textarea name="notes" rows="2">{{ trip.notes }}</textarea></label>
-    <button type="submit">Save</button>
-  </form>
-  <form method="post" action="/trips/{{ trip.id }}/delete" onsubmit="return confirm('Delete this trip and everything on it?')">
-    <button class="secondary outline" type="submit">Delete trip</button>
+<details class="stops" {% if not stops %}open{% endif %}>
+  <summary>{% if stops %}Cities and stays{% else %}Add the cities, by date{% endif %}</summary>
+  {% if not stops %}<p class="small muted">Where you sleep each night: the board uses it to put ideas on the right day. Forwarded hotel confirmations fill in stays on their own.</p>{% endif %}
+  {% if stops %}
+  <table class="tbl">
+    <thead><tr><th>City</th><th>Nights</th><th>Stay</th><th></th></tr></thead>
+    <tbody>
+    {% for st in stops %}
+    <tr><td>{{ st.city }}</td><td class="m">{{ stop_dates(st) }}</td><td>{{ st.stay }}{% if st.source == 'email' %}<span class="from">FROM EMAIL</span>{% endif %}</td>
+      <td><details class="edit"><summary>Edit</summary>
+        <form method="post" action="/trip-stops/{{ st.id }}" class="stopform">
+          <label>City <input name="city" value="{{ st.city }}" required></label>
+          <label>First night <input type="date" name="start_date" value="{{ st.start_date.strftime('%Y-%m-%d') if st.start_date }}"></label>
+          <label>Last night <input type="date" name="end_date" value="{{ st.end_date.strftime('%Y-%m-%d') if st.end_date }}"></label>
+          <label>Stay <input name="stay" value="{{ st.stay }}"></label>
+          <span class="brow"><button class="b pri" type="submit">Save</button><button class="b" type="submit" formaction="/trip-stops/{{ st.id }}/delete">Remove</button></span>
+        </form></details></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <form method="post" action="/trips/{{ trip.id }}/stops" class="stopform add">
+    <label>City <input name="city" required placeholder="Tokyo"></label>
+    <label>First night <input type="date" name="start_date" value="{{ next_start.strftime('%Y-%m-%d') if next_start else '' }}"></label>
+    <label>Last night <input type="date" name="end_date"></label>
+    <label>Stay <input name="stay" placeholder="Hotel, or the area"></label>
+    <span class="brow"><button class="b pri" type="submit">+ Add a stop</button></span>
   </form>
 </details>
+
+<form method="post" action="/trips/{{ trip.id }}/task" class="ask">
+  <input name="text" required maxlength="2000" placeholder="Ask the board about this trip…" aria-label="Ask the board about this trip">
+  <button type="submit">Send</button>
+</form>
+{% if tasks %}
+<details class="answers" {% if tasks[0].status == 'working' %}open{% endif %}>
+  <summary>Answers ({{ tasks | length }})</summary>
+  {% for t in tasks %}
+  <div class="answer">
+    <p><b>{{ t.text }}</b></p>
+    {% if t.status == 'working' %}
+    <p class="small muted" data-refresh>Working on it…</p>
+    {% elif t.status == 'error' %}
+    <p class="small" style="color:#b91c1c">That didn't work: {{ t.error }}</p>
+    <form method="post" action="/trip-tasks/{{ t.id }}/retry"><button class="b" type="submit">Try again</button></form>
+    {% else %}
+    {% if t.summary %}<p class="small">{{ t.summary }}</p>{% endif %}
+    {% set plan = task_plan(t) %}
+    {% if plan %}<pre class="small">{{ plan }}</pre>{% endif %}
+    <ul class="small">
+      {% for p in task_picks(t) %}
+      <li>{% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener"><b>{{ p.name }}</b></a>{% else %}<b>{{ p.name }}</b>{% endif %}{% if p.where %} <span class="muted">· {{ p.where }}</span>{% endif %}{% if p.when %} <span class="muted">· {{ p.when }}</span>{% endif %}
+        {% if p.why %}<div class="muted">{{ p.why }}</div>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <div class="brow">
+      {% if t.thread_id %}<a class="small" href="/t/{{ t.thread_id }}">What the board says →</a>{% endif %}
+      <form method="post" action="/trip-tasks/{{ t.id }}/retry"><button class="linkbtn" type="submit" title="Research it again from scratch">Redo</button></form>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <p class="small muted">The board answers with what it knows about this trip (stops, stays, flights, the plan, your notes). Its picks show up under Ideas{% if cos_mode == 'live' %}, and the answer comes to your Desk as a card{% endif %}.</p>
+</details>
+{% endif %}
+
+<div data-desk>
+<nav class="tbs" aria-label="Trip">
+  <a href="/trips/{{ trip.id }}" class="{% if tab == 'days' %}on{% endif %}">Days</a>
+  <a href="/trips/{{ trip.id }}?tab=book" class="{% if tab == 'book' %}on{% endif %}">To book <span data-n="book">{{ to_book | length }}</span></a>
+  <a href="/trips/{{ trip.id }}?tab=ideas" class="{% if tab == 'ideas' %}on{% endif %}">Ideas <span data-n="ideas">{{ ideas | length }}</span></a>
+  <a href="/trips/{{ trip.id }}?tab=notes" class="{% if tab == 'notes' %}on{% endif %}">Notes</a>
+</nav>
+
+{% if tab == 'days' %}
+  {% if not days %}<p class="empty">Add the trip's dates (Notes › Edit trip) to see it day by day.</p>{% endif %}
+  {% if unplaced %}
+  <div class="day" data-unplaced>
+    <div class="dl">PLAN<b>No day yet</b></div>
+    <div data-lines>
+      {% for r in unplaced %}
+      <div class="ln-move">
+        {{ line(r, True) }}
+        {% if days %}<form method="post" action="/trip-items/{{ r.id }}/move" class="move"><select name="day" aria-label="Move {{ r.title }} to a day" onchange="this.form.submit()"><option value="">Move to a day…</option>{% for d in days %}<option value="{{ d.date.strftime('%Y-%m-%d') }}">Day {{ d.n }} · {{ d.date.strftime('%a %b %-d') }}{% if d.place %} · {{ d.place }}{% endif %}</option>{% endfor %}</select><noscript><button class="b" type="submit">Move</button></noscript></form>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {% for d in days %}
+  <div class="day" data-day="{{ d.date.strftime('%Y-%m-%d') }}" id="day-{{ d.n }}">
+    <div class="dl">DAY {{ d.n }}<b>{{ d.date.strftime('%a %b %-d') }}</b>{{ d.place }}{% if d.stay %} · {{ d.stay }}{% endif %}</div>
+    <div>
+      <div data-lines>{% for r in d.lines %}{{ line(r) }}{% endfor %}</div>
+      {% for i in d.ideas %}{{ idea_box(i, 'IDEA FOR THIS DAY') }}{% endfor %}
+      <details class="addl"><summary>+ add</summary>
+        <form method="post" action="/trips/{{ trip.id }}/plan" class="addform">
+          <input type="hidden" name="day" value="{{ d.date.strftime('%Y-%m-%d') }}">
+          <input type="time" name="time" aria-label="Time (optional)">
+          <input name="title" required maxlength="500" placeholder="What's the plan?" aria-label="What's the plan?">
+          <button class="b pri" type="submit">Add</button>
+        </form>
+      </details>
+    </div>
+  </div>
+  {% endfor %}
+
+{% elif tab == 'book' %}
+  <p class="empty" data-empty {% if to_book %}hidden{% endif %}>Nothing to book right now.</p>
+  <div data-booklist>
+  {% for c in to_book %}
+    {% set s = book_subjects[c.id] %}
+    <div data-item>
+    {% if c.status == 'open' %}
+      {{ cos_card(c, s, area_label(s.area if s else 'trips'), 'To book') }}
+    {% else %}
+      <div class="wk">
+        <span>{% set src = c | link %}{% if src %}<a class="t" href="{{ src }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span class="t">{{ c.title }}</span>{% endif %}<small>{% if s and s.snooze_until %}I'll remind you {{ s.snooze_until | et('%a %b %-d') }}{% endif %}{% if c.body %} · {{ c.body | truncate(120) }}{% endif %}</small></span>
+        <span class="brow" style="gap:14px">
+          <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="done"><input type="hidden" name="back" value="{{ here }}"><button type="submit">Booked it</button></form>
+          <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="mute"><input type="hidden" name="back" value="{{ here }}"><button type="submit" class="quiet">Not for us</button></form>
+        </span>
+      </div>
+    {% endif %}
+    </div>
+  {% endfor %}
+  </div>
+  <p class="small muted">Booking cards for this trip, and ideas you put on the list. Each one comes to your Desk and emails when it's time to book.</p>
+
+{% elif tab == 'ideas' %}
+  <p class="empty" data-empty {% if ideas %}hidden{% endif %}>No ideas waiting. The board looks every few days, and every morning and evening in the last six weeks.</p>
+  {% for i in ideas %}{{ idea_box(i, ('IDEA FOR ' ~ i.day.strftime('%a %b %-d') | upper) if i.day else 'IDEA · NO DAY YET') }}{% endfor %}
+  <form method="post" action="/trips/{{ trip.id }}/research" style="margin-top:14px"><button class="b" type="submit">Find more ideas now</button></form>
+
+{% else %}
+  {% if trip.flights %}<p class="small"><b>Flights:</b> {{ trip.flights }}</p>{% endif %}
+  <p class="small muted">Forward confirmations to travel-planning@{{ config.INBOUND_DOMAIN }}: flights, stays and bookings land on their days.</p>
+  <h4>Notes</h4>
+  <ul class="small">{% for n in items.notes %}<li>{% if n.url %}<a href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}{% if n.details %} <span class="muted">{{ n.details }}</span>{% endif %}</li>{% else %}<li class="muted">None yet.</li>{% endfor %}</ul>
+  <form method="post" action="/trips/{{ trip.id }}/note" class="addform">
+    <input name="title" placeholder="Add a note" required aria-label="Note">
+    <input name="url" placeholder="Link (optional)" aria-label="Link">
+    <button type="submit" class="b">Add</button>
+  </form>
+  {% if reviews %}
+  <h4>One Mile at a Time reviews for {{ trip.destination }}</h4>
+  <ul class="small">{% for r in reviews %}<li><a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.title }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  <details class="edittrip">
+    <summary>Edit trip</summary>
+    <form method="post" action="/trips/{{ trip.id }}">
+      <div class="grid">
+        <label>Name <input name="name" value="{{ trip.name }}" required></label>
+        <label>Destination <input name="destination" value="{{ trip.destination }}"></label>
+      </div>
+      <div class="grid">
+        <label>Start <input type="date" name="start_date" value="{{ trip.start_date.strftime('%Y-%m-%d') if trip.start_date }}"></label>
+        <label>End <input type="date" name="end_date" value="{{ trip.end_date.strftime('%Y-%m-%d') if trip.end_date }}"></label>
+      </div>
+      <label>Flights <textarea name="flights" rows="2">{{ trip.flights }}</textarea></label>
+      <label>Notes for the planner (who's going, what you like) <textarea name="notes" rows="3">{{ trip.notes }}</textarea></label>
+      <button type="submit" class="b pri">Save</button>
+    </form>
+    <form method="post" action="/trips/{{ trip.id }}/delete" onsubmit="return confirm('Delete this trip and everything on it?')">
+      <button class="b" type="submit">Delete trip</button>
+    </form>
+  </details>
+{% endif %}
+
+{{ inplace_ui() }}
+</div>
+</div>
 {% endblock %}

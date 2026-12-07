@@ -286,9 +286,11 @@ def _today_context(session: Session) -> str:
 def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     """The 7pm daily 1:1 (Mon–Sat): today's decisions, three one-tap questions, what's coming up, running."""
     now = utcnow()
-    new = pending_decisions(session)
-    older = list(session.scalars(select(Card).where(Card.status == "open", Card.kind.in_(["urgent", "decision"]),
-                                                    Card.sent_at.is_not(None)).order_by(Card.created_at)))[:4]
+    box = _trip_box(session, "tomorrow")
+    new = [c for c in pending_decisions(session) if c.id not in box.ids]
+    older = [c for c in session.scalars(select(Card).where(Card.status == "open", Card.kind.in_(["urgent", "decision"]),
+                                                           Card.sent_at.is_not(None)).order_by(Card.created_at))
+             if c.id not in box.ids][:4]
     qs = questions(session, 3, today=_today_context(session))
     dates = _dates(session, 7)
     if len(dates) < 2:  # a quiet week: show the next few further out
@@ -296,7 +298,7 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     done_today = session.scalar(select(func.count(Card.id)).where(
         Card.status == "acted", Card.action_taken.in_(["done", "good"]), Card.acted_at >= now - timedelta(hours=24))) or 0
 
-    n_dec = len(new) + len(older)
+    n_dec = len(new) + len(older) + box.n_book
     dec = f"{n_dec} decision{'s' if n_dec != 1 else ''}"
     q = f"{len(qs)} question{'s' if len(qs) != 1 else ''}"
     if n_dec and qs:
@@ -308,7 +310,7 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     else:
         sub = "A quiet day. Here's what's coming up."
 
-    body = _title("Our daily 1:1", 26) + _p(sub, 14, MUTED)
+    body = _title("Our daily 1:1", 26) + _p(sub, 14, MUTED) + box.html
     if new or older:
         body += _section("Decisions")
     body += "".join(card_html(session, c, stacked=False) for c in new)
@@ -329,13 +331,111 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     html = _wrap(subject, body, footer, sub)
     if not send:
         return subject, html
-    text = "\n".join([c.title for c in new + older] + [x.text for x in qs] + [label for _, label in dates])
-    nl = _send(session, "cos_daily", f"cos-daily:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text, new)
+    text = "\n".join([c.title for c in box.cards + new + older] + [x.text for x in qs] + [label for _, label in dates])
+    nl = _send(session, "cos_daily", f"cos-daily:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
+               [c for c in box.cards if c.sent_at is None] + new)
     _remember_questions(session, qs)
     if idea is not None:
         idea.shown_in = nl.id
         session.commit()
     return nl
+
+
+# --- the trip box (top of the morning scan and the daily 1:1) ----------------------------------------------
+
+TRIP_BOX_DAYS = 45
+SOFT = "#eef4f1"
+
+
+class _TripBox:
+    def __init__(self, html: str = "", cards_in: list[Card] | None = None, fresh: bool = False, n_book: int = 0, n_ideas: int = 0):
+        self.html, self.cards, self.fresh, self.n_book, self.n_ideas = html, cards_in or [], fresh, n_book, n_ideas
+
+    @property
+    def ids(self) -> set[int]:
+        return {c.id for c in self.cards}
+
+
+def _box_row(title: str, url: str, note: str, buttons: str) -> str:
+    t = (f'<a href="{_esc(url)}" style="color:{INK};text-decoration:none">{_esc(title)}</a>' if url.startswith("http")
+         else _esc(title))
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid {LINE}">'
+            f'<tr><td style="padding:10px 0 4px">'
+            f'<div style="font:600 15.5px/1.35 {SERIF};color:{INK}">{t}</div>'
+            + (f'<div style="font:400 12.5px/1.4 {SANS};color:{MUTED};margin-top:2px">{_esc(note)}</div>' if note else "")
+            + f'<div style="margin-top:8px">{buttons}</div></td></tr></table>')
+
+
+def _small_link(label: str, url: str) -> str:
+    return (f'<a href="{_esc(url)}" style="display:inline-block;margin:0 0 8px 2px;font:400 13px/1.2 {SANS};color:{MUTED};'
+            f'text-decoration:underline;vertical-align:middle">{_esc(label)}</a>')
+
+
+def _trip_box(session: Session, when: str) -> _TripBox:
+    """The next trip within 45 days: what to book, new ideas ("Add to Fri Jan 15", "To book only") and, when there
+    is one, the plan for today (morning) or tomorrow (evening). Its cards leave the other sections."""
+    from app import trips
+
+    trip = next((t for t in trips.upcoming(session, within_days=TRIP_BOX_DAYS) if t.start_date), None)
+    if trip is None:
+        return _TripBox()
+    by_key = trips.idea_cards(session, trip)
+    open_cards = sorted((c for c in by_key.values() if c.status == "open"), key=lambda c: c.created_at)
+    book = [c for c in open_cards if c.kind in ("urgent", "decision")]
+    book = sorted(book, key=lambda c: c.sent_at is not None)[:2]  # new ones first
+    ideas = [c for c in reversed(open_cards) if c.kind == "fyi" and c.sent_at is None][:3]
+    ideas.sort(key=lambda c: next((a.get("arg") for a in c.actions or [] if a.get("verb") == "plan"), "") or "9999")
+
+    rows = ""
+    for c in book:
+        subj = session.get(Subject, c.subject_id)
+        by = trips._parse_when((subj.facts or {}).get("book by", "")) if subj else None
+        note = "To book" + (f" · book by {by:%b %-d}" if by else "")
+        acts = c.actions or [{"verb": "done", "label": "Booked it"}]
+        buttons = _button(acts[0].get("label", "Booked it"), links.action_url(c.id, acts[0].get("verb", "done"), acts[0].get("arg") or ""), True, False)
+        if len(acts) > 1:
+            buttons += _small_link(acts[1].get("label", ""), links.action_url(c.id, acts[1].get("verb", ""), acts[1].get("arg") or ""))
+        rows += _box_row(c.title, ((c.how or {}).get("sources") or [""])[0], note, buttons)
+    for c in ideas:
+        acts = c.actions or []
+        plan = next((a for a in acts if a.get("verb") == "plan"), None)
+        day = plan.get("arg") if plan else ""
+        note = (f"Idea for {datetime.strptime(day, '%Y-%m-%d'):%a %b %-d}" if day else "Idea · no day yet")
+        buttons = "".join(_button(a.get("label", ""), links.action_url(c.id, a["verb"], a.get("arg") or ""), a is plan, False)
+                          for a in acts if a.get("verb") in ("plan", "tobook"))
+        no = next((a for a in acts if a.get("verb") in ("mute", "dismiss")), {"verb": "dismiss", "label": "Not for us"})
+        buttons = (buttons or _button("Thanks", links.action_url(c.id, "done"), True, False)) + _small_link(no["label"], links.action_url(c.id, no["verb"]))
+        rows += _box_row(c.title, ((c.how or {}).get("sources") or [""])[0], note, buttons)
+
+    # today's plan in the morning, tomorrow's in the evening: trains, check-ins, the booked dinner
+    day = trips.today() + timedelta(days=0 if when == "today" else 1)
+    lines = [r for r in trips.plan_lines(session, trip) if r.starts_at and trips._day0(r.starts_at) == day]
+    start, end = trips._day0(trip.start_date), trips._day0(trip.end_date or trip.start_date)
+    stops = trips.stops_for(session, trip)
+    here = trips.stop_on(stops, day) if stops else None
+    plan_html = ""
+    if lines or (start <= day <= end and here):
+        label = ("Today" if when == "today" else "Tomorrow") + (f" · Day {(day - start).days + 1}" if start <= day <= end else "")
+        label += f" · {here.city}" if here else ""
+        items = "".join(
+            f'<tr><td style="font:400 13px/1.45 {SANS};color:{MUTED};width:68px;vertical-align:top;white-space:nowrap">'
+            f'{_esc(trips.time_label(r.starts_at))}</td><td style="font:400 14.5px/1.45 {SANS};color:{INK}">{_esc(r.title)}</td></tr>'
+            for r in lines) or f'<tr><td style="font:400 14px/1.45 {SANS};color:{MUTED}">Nothing planned yet.</td></tr>'
+        plan_html = (f'<div style="border-top:1px solid {LINE};padding-top:10px;margin-top:2px">'
+                     f'<div style="font:600 11px/1.3 {SANS};letter-spacing:.09em;text-transform:uppercase;color:{MUTED};margin:0 0 6px">{_esc(label)}</div>'
+                     f'<table role="presentation" cellpadding="0" cellspacing="0">{items}</table></div>')
+    if not rows and not plan_html:
+        return _TripBox()
+    head = (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 8px"><tr>'
+            f'<td style="font:600 19px/1.25 {SERIF};color:{INK}">{_esc(trip.name)} <span style="color:{ACCENT}">·</span> {_esc(trips.countdown(trip))}</td>'
+            f'<td align="right" style="white-space:nowrap"><a href="{_esc(config.BASE_URL)}/trips/{trip.id}" '
+            f'style="font:600 13px/1.2 {SANS};color:{ACCENT};text-decoration:underline">Trip page</a></td></tr></table>')
+    html = (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{SOFT};'
+            f'border:1.5px solid {ACCENT};border-radius:8px;margin:0 0 16px"><tr><td style="padding:16px 18px 10px">'
+            f'{head}{rows}{plan_html}</td></tr></table>')
+    in_box = book + ideas
+    return _TripBox(html, in_box, fresh=bool(plan_html) or any(c.sent_at is None for c in in_box),
+                    n_book=len(book), n_ideas=len(ideas))
 
 
 # --- 6am morning scan ---------------------------------------------------------------------------------------
@@ -361,19 +461,21 @@ def _fyi_row(card: Card, area: str) -> str:
 
 def morning(session: Session, send: bool = True) -> Newsletter | tuple[str, str] | None:
     """The 6am morning scan: decisions as cards, then every new Worth knowing card as a line. Nothing new, no email."""
-    decisions = pending_decisions(session)
-    fyis = list(session.scalars(select(Card).where(Card.status == "open", Card.kind == "fyi", Card.sent_at.is_(None),
-                                                   Card.created_at >= utcnow() - timedelta(days=3))
-                                .order_by(Card.created_at.desc())))
-    if not decisions and not fyis:
+    box = _trip_box(session, "today")
+    decisions = [c for c in pending_decisions(session) if c.id not in box.ids]
+    fyis = [c for c in session.scalars(select(Card).where(Card.status == "open", Card.kind == "fyi", Card.sent_at.is_(None),
+                                                          Card.created_at >= utcnow() - timedelta(days=3))
+                                       .order_by(Card.created_at.desc())) if c.id not in box.ids]
+    if not decisions and not fyis and not box.fresh:
         return None
     parts = []
-    if decisions:
-        parts.append(f"{len(decisions)} decision{'s' if len(decisions) != 1 else ''}")
-    if fyis:
-        parts.append(f"{len(fyis)} thing{'s' if len(fyis) != 1 else ''} worth knowing")
-    sub = ", ".join(parts) + "."
-    body = _title(f"Good morning · {datetime.now(config.TZ):%a %b %-d}", 26) + _p(sub, 14, MUTED)
+    n_dec, n_fyi = len(decisions) + box.n_book, len(fyis) + box.n_ideas
+    if n_dec:
+        parts.append(f"{n_dec} decision{'s' if n_dec != 1 else ''}")
+    if n_fyi:
+        parts.append(f"{n_fyi} thing{'s' if n_fyi != 1 else ''} worth knowing")
+    sub = (", ".join(parts) or "Your trip today") + "."
+    body = _title(f"Good morning · {datetime.now(config.TZ):%a %b %-d}", 26) + _p(sub, 14, MUTED) + box.html
     if decisions:
         body += _section("Decisions") + "".join(card_html(session, c, stacked=False) for c in decisions)
     if fyis:
@@ -386,12 +488,12 @@ def morning(session: Session, send: bool = True) -> Newsletter | tuple[str, str]
         body += _section("Worth knowing") + _box(rows)
     footer = _desk_link(None, "Open the Desk") + " · Reply to tell me anything."
     subject = f"Good morning: {sub[:-1]}"
-    html = _wrap(subject, body, footer, "; ".join(c.title for c in (decisions + fyis)[:3])[:110])
+    html = _wrap(subject, body, footer, "; ".join(c.title for c in (box.cards + decisions + fyis)[:3])[:110])
     if not send:
         return subject, html
-    text = "\n".join([c.title for c in decisions] + [c.title for c in fyis])
+    text = "\n".join([c.title for c in box.cards] + [c.title for c in decisions] + [c.title for c in fyis])
     return _send(session, "cos_morning", f"cos-morning:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
-                 decisions + fyis)
+                 [c for c in box.cards if c.sent_at is None] + decisions + fyis)
 
 
 # --- Sunday weekly 1:1 --------------------------------------------------------------------------------------

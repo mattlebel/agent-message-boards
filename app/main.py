@@ -32,7 +32,7 @@ from app.db import get_session, init_db, session_scope, utcnow
 from app.inbound import process_inbound, record_webhook_event
 from app.models import (
     Agent, Feedback, InboundEmail, Item, JobRun, LlmCall, Newsletter, Post, ReadingItem, Source, Thread, Topic,
-    Race, RaceDate, Trip, TripItem, TripTask, WalletCard,
+    Race, RaceDate, Trip, TripItem, TripStop, TripTask, WalletCard,
     TopicSuggestion, YoutubeChannel,
 )
 from app.seed import run_migrations, seed
@@ -53,6 +53,7 @@ async def lifespan(_app):
 app = FastAPI(title="Agent Message Board", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 from app.cos.web import router as cos_router  # noqa: E402
+from app.cos import cards as cos_cards  # noqa: E402
 
 app.include_router(cos_router)
 app.add_middleware(
@@ -866,18 +867,141 @@ def trips_add(request: Request, background: BackgroundTasks, name: str = Form(..
 
 
 @app.get("/trips/{trip_id}", response_class=HTMLResponse)
-def trip_page(request: Request, trip_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(require_user),
+              session: Session = Depends(get_session)):
+    from app.models import Subject
+
     trip = session.get(Trip, trip_id)
     if trip is None:
         raise HTTPException(404)
+    tab = tab if tab in ("days", "book", "ideas", "notes") else "days"
     reviews = []
-    if trip.destination:
+    if tab == "notes" and trip.destination:
         wanted = [trip.destination] + [p.strip() for p in trip.destination.split(",") if p.strip()]
         reviews = [i for i in session.scalars(select(Item)) if travel.is_omaat(i) and travel.matched_regions(i, wanted)][:12]
-    return render(request, "trip.html", trip=trip, items=trips.items_for(session, trip), reviews=reviews,
+    stops = trips.stops_for(session, trip)
+    book = trips.to_book(session, trip)
+    day_list = trips.days(session, trip)
+    on_days = {d["date"] for d in day_list}
+    last = stops[-1].end_date if stops else None
+    next_start = last + timedelta(days=1) if last else (trip.start_date if not stops else None)
+    return render(request, "trip.html", trip=trip, tab=tab, items=trips.items_for(session, trip), reviews=reviews,
+                  stops=stops, next_start=next_start, here_stop=trips.stop_on(stops, trips.today()) if stops else None, days=day_list,
+                  unplaced=[r for r in trips.plan_lines(session, trip) if trips._day0(r.starts_at) not in on_days],
+                  ideas=trips.ideas_for(session, trip), to_book=book,
+                  book_subjects={c.id: session.get(Subject, c.subject_id) for c in book},
                   tasks=trips.tasks_for(session, trip), task_plan=trips.task_plan, task_picks=trips.task_picks,
-                  countdown=trips.countdown, when_label=trips.when_label, kind_labels=trips.KIND_LABELS,
-                  nav="trips")
+                  countdown=trips.countdown, when_label=trips.when_label, time_label=trips.time_label,
+                  stop_dates=trips.stop_dates, kind_labels=trips.KIND_LABELS, booking_kinds=trips.BOOKING_KINDS,
+                  needs_booking=trips.NEEDS_BOOKING,
+                  area_label=lambda a: cos_cards.AREA_LABELS.get(a or "other", ""), nav="trips")
+
+
+def _trip_back(trip_id: int, tab: str = "days") -> RedirectResponse:
+    return back(f"/trips/{trip_id}" + (f"?tab={tab}" if tab != "days" else ""))
+
+
+@app.post("/trips/{trip_id}/stops")
+def trip_stop_add(trip_id: int, city: str = Form(...), start_date: str = Form(""), end_date: str = Form(""),
+                  stay: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
+    if session.get(Trip, trip_id) is None or not city.strip():
+        raise HTTPException(400)
+    session.add(TripStop(trip_id=trip_id, city=city.strip()[:120], start_date=_date(start_date),
+                         end_date=_date(end_date) or _date(start_date), stay=stay.strip()[:300]))
+    session.commit()
+    return _trip_back(trip_id)
+
+
+@app.post("/trip-stops/{stop_id}")
+def trip_stop_edit(stop_id: int, city: str = Form(...), start_date: str = Form(""), end_date: str = Form(""),
+                   stay: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
+    stop = session.get(TripStop, stop_id)
+    if stop is None:
+        raise HTTPException(404)
+    if stay.strip() != stop.stay:
+        stop.source = "manual"
+    stop.city, stop.stay = city.strip()[:120] or stop.city, stay.strip()[:300]
+    stop.start_date, stop.end_date = _date(start_date), _date(end_date) or _date(start_date)
+    session.commit()
+    return _trip_back(stop.trip_id)
+
+
+@app.post("/trip-stops/{stop_id}/delete")
+def trip_stop_delete(stop_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+    stop = session.get(TripStop, stop_id)
+    if stop is None:
+        raise HTTPException(404)
+    session.delete(stop)
+    session.commit()
+    return _trip_back(stop.trip_id)
+
+
+@app.post("/trips/{trip_id}/plan")
+def trip_plan_add(trip_id: int, title: str = Form(...), day: str = Form(""), time: str = Form(""),
+                  user=Depends(require_user), session: Session = Depends(get_session)):
+    """A line in the day plan ("7:30 PM Conveyor-belt sushi")."""
+    from datetime import datetime as _dt
+
+    if session.get(Trip, trip_id) is None or not title.strip():
+        raise HTTPException(400)
+    when = _date(day)
+    if when and time.strip():
+        try:
+            t = _dt.strptime(time.strip()[:5], "%H:%M")
+            when = when.replace(hour=t.hour, minute=t.minute)
+        except ValueError:
+            pass
+    session.add(TripItem(trip_id=trip_id, kind="plan", title=title.strip()[:500], starts_at=when, source="manual"))
+    session.commit()
+    return _trip_back(trip_id)
+
+
+@app.post("/trip-items/{item_id}/move")
+def trip_item_move(item_id: int, day: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
+    item = session.get(TripItem, item_id)
+    if item is None:
+        raise HTTPException(404)
+    new = _date(day)
+    old = item.starts_at
+    item.starts_at = new.replace(hour=old.hour, minute=old.minute) if new and old else new
+    session.commit()
+    return _trip_back(item.trip_id)
+
+
+@app.post("/trip-items/{item_id}/act")
+def trip_item_act(request: Request, item_id: int, verb: str = Form(...), arg: str = Form(""), back_to: str = Form("", alias="back"),
+                  user=Depends(require_user), session: Session = Depends(get_session)):
+    """Buttons on trip ideas that came without a card (task picks), and removing a line from the plan."""
+    from fastapi.responses import JSONResponse
+
+    from app.models import Subject
+
+    item = session.get(TripItem, item_id)
+    if item is None or verb not in ("plan", "tobook", "dismiss", "undo"):
+        raise HTTPException(404)
+    trip = session.get(Trip, item.trip_id)
+    line = None
+    if verb == "undo":
+        if item.dismissed:
+            item.dismissed = False
+        elif item.kind in ("plan", "tobook") and item.source != "manual":
+            book = session.scalar(select(Subject).where(Subject.key == cos_cards.subject_key("trips", str(trip.id), "book", item.title)))
+            trips.undo_idea(session, {"item_id": item.id, "kind": "idea",
+                                      "starts_at": item.starts_at.isoformat() if item.starts_at else None,
+                                      "book_card_id": book.last_card_id if book is not None else None})
+        message = "Undone."
+    elif verb == "dismiss":
+        item.dismissed = True
+        message = "Removed." if item.kind in trips.BOOKING_KINDS + ("plan",) else "Got it. Not for you."
+    else:
+        message, undo = trips.act_on_idea(session, item, verb, trips._day0(_date(arg)) if arg else None)
+        line = undo.get("line")
+    session.commit()
+    if request.headers.get("x-requested-with") == "fetch":
+        return JSONResponse({"message": message, "undo": verb != "undo", "ask": False, "reasons": [], "goto": "",
+                             "title": item.title, "line": line})
+    flash(request, message)
+    return back(back_to if back_to.startswith("/") and not back_to.startswith("//") else f"/trips/{item.trip_id}")
 
 
 @app.post("/trips/{trip_id}")
@@ -943,6 +1067,8 @@ def trip_delete(request: Request, trip_id: int, user=Depends(require_user), sess
             session.delete(it)
         for task in session.scalars(select(TripTask).where(TripTask.trip_id == trip_id)):
             session.delete(task)  # their board threads stay on the board
+        for stop in session.scalars(select(TripStop).where(TripStop.trip_id == trip_id)):
+            session.delete(stop)
         session.delete(trip)
         session.commit()
         flash(request, f"Deleted {trip.name}.")

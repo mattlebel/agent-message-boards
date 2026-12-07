@@ -289,13 +289,28 @@ class Trip(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class TripStop(Base):
+    """One city on a trip's route: the nights there and where you stay ("Osaka, Jan 16-18, hotel in Namba")."""
+
+    __tablename__ = "trip_stops"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trip_id: Mapped[int] = mapped_column(Integer, index=True)
+    city: Mapped[str] = mapped_column(String(120), default="")
+    start_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # first night
+    end_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # last night
+    stay: Mapped[str] = mapped_column(String(300), default="")
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual, email (stay from a confirmation)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class TripItem(Base):
     """Something attached to a trip: a booking from a forwarded email, an idea, an event, a note."""
 
     __tablename__ = "trip_items"
     id: Mapped[int] = mapped_column(primary_key=True)
     trip_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)  # None = unsorted
-    kind: Mapped[str] = mapped_column(String(20), default="note")  # flight, hotel, reservation, event, idea, note
+    # flight, hotel, reservation, event, idea, note; plan (a line in the day plan), tobook (on the To book list)
+    kind: Mapped[str] = mapped_column(String(20), default="note")
     title: Mapped[str] = mapped_column(Text, default="")
     details: Mapped[str] = mapped_column(Text, default="")
     url: Mapped[str] = mapped_column(Text, default="")

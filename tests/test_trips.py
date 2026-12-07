@@ -97,7 +97,7 @@ def test_trips_end_to_end(monkeypatch):
 
 def test_trip_finds_become_cards(monkeypatch):
     """Research plans for everyone on the trip; things to book ahead become decisions, the rest Worth knowing."""
-    from app.cos import cards, leader
+    from app.cos import leader
     from app.models import Card, Instruction, Subject
 
     init_db()
@@ -140,7 +140,8 @@ def test_trip_finds_become_cards(monkeypatch):
         assert book.actions[1]["label"].startswith("Remind me ") and book.actions[1]["arg"] == book.how["facts"][1].split(": ")[1]
         assert "For all three." in book.body and book.how["sources"] == ["https://sumo.example/tickets"]
         assert book.how["reasons"] == leader.TRIP_REASONS and book.expires_at.strftime("%Y-%m-%d") == "2027-01-12"
-        assert idea.actions == cards.DEFAULT_ACTIONS["fyi"] and idea.expires_at == trip.end_date
+        assert idea.actions == [{"verb": "plan", "label": "Add to plan", "arg": ""}, {"verb": "mute", "label": "Not for us"}]
+        assert idea.expires_at == trip.end_date and idea.how["trip_item_id"] and book.how["trip_item_id"]
 
         # the next run doesn't repeat what's already on the trip
         assert trips.research(s, trip) == 0
@@ -174,7 +175,7 @@ def test_live_task_has_no_board_thread(monkeypatch):
                             .where(Subject.key == f"trips:task:{task.id}").order_by(Card.id.desc()).limit(1))
             assert card is not None and card.title.startswith("Live trip: Best ramen")
         page = client.get(f"/trips/{trip_id}").text
-        assert "What the board says" not in page and "sends the answer to your Desk as a card" in page
+        assert "What the board says" not in page and "the answer comes to your Desk as a card" in page
     finally:
         with session_scope() as s:
             settings_store.set(s, "cos_mode", "shadow")

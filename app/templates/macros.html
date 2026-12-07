@@ -50,3 +50,19 @@
   {% endif %}
 </div>
 {%- endmacro %}
+
+{% macro inplace_ui() -%}
+{# Used by app.js so buttons work without leaving the page; without script the forms post as usual. #}
+<dialog class="why" id="why" aria-labelledby="why-msg">
+  <article tabindex="-1" autofocus>
+    <span class="kick" id="why-title"></span>
+    <p class="why-msg" id="why-msg"></p>
+    <div class="chips" id="why-chips"></div>
+    <form id="why-form" class="why-form">
+      <input id="why-text" name="reason" maxlength="200" placeholder="Or say why in a few words (optional)" autocomplete="off">
+      <div class="why-row"><button type="button" class="linkbtn" id="why-undo">Undo</button><span><button type="button" class="b" id="why-skip">Skip</button><button type="submit" class="b pri">Save</button></span></div>
+    </form>
+  </article>
+</dialog>
+<div class="toast" id="toast" role="status" hidden><span id="toast-msg"></span><button type="button" id="toast-undo">Undo</button></div>
+{%- endmacro %}

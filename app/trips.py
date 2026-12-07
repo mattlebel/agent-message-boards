@@ -10,6 +10,7 @@ events go to Worth knowing (so they reach the morning scan and the daily 1:1).
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta
 
 from pydantic import Field
@@ -18,14 +19,15 @@ from sqlalchemy.orm import Session
 
 from app import config, llm, settings_store, style
 from app.db import utcnow
-from app.models import Trip, TripItem
+from app.models import Trip, TripItem, TripStop
 
 log = logging.getLogger(__name__)
 
 ADDRESSES = {"travel-planning", "trips", "trip"}
 BOOKING_KINDS = ("flight", "hotel", "reservation")
 KIND_LABELS = {"flight": "Flight", "hotel": "Stay", "reservation": "Booking", "event": "Event",
-               "idea": "Idea", "note": "Note"}
+               "idea": "Idea", "note": "Note", "plan": "Plan", "tobook": "To book"}
+NEEDS_BOOKING = "Needs booking"  # in an idea's details: adding it to the plan also puts it on To book
 
 
 def is_trip_address(addresses: list[str]) -> bool:
@@ -84,6 +86,8 @@ class _Booking(llm.Lenient):
     kind: str = Field(default="note", description="flight, hotel, reservation (restaurant, tickets, tour), event, idea or note")
     title: str = Field(default="", description="Short, e.g. 'JL7 BOS-NRT' or 'Park Hyatt Kyoto, 3 nights'")
     starts_at: str = Field(default="", description="ISO date or date-time it happens, local to the place, if known")
+    ends_at: str = Field(default="", description="For hotels: the check-out date")
+    city: str = Field(default="", description="For hotels: the city, e.g. 'Osaka'")
     details: str = Field(default="", description="The useful specifics in one or two lines: times, confirmation code, address")
     url: str = ""
 
@@ -110,14 +114,36 @@ def process_email(session: Session, row, text: str) -> int:
     trip_id = sorted_.trip_id if any(t.id == sorted_.trip_id for t in trips) else None
     added = 0
     for b in sorted_.items[:12]:
+        kind = b.kind if b.kind in ("flight", "hotel", "reservation", "event", "idea", "note") else "note"
         session.add(TripItem(
-            trip_id=trip_id, kind=b.kind if b.kind in KIND_LABELS else "note", title=b.title[:500] or row.subject,
+            trip_id=trip_id, kind=kind, title=b.title[:500] or row.subject,
             details=b.details[:2000], url=b.url if b.url.startswith("http") else "",
             starts_at=_parse_when(b.starts_at), source="email", inbound_id=row.id,
         ))
+        if kind == "hotel" and trip_id:
+            stay_from_hotel(session, session.get(Trip, trip_id), b)
         added += 1
     session.flush()
     return added
+
+
+def stay_from_hotel(session: Session, trip: Trip, b: _Booking) -> TripStop | None:
+    """A hotel confirmation fills in where you stay: on the stop it falls in, or as a new stop."""
+    start = _parse_when(b.starts_at)
+    if trip is None or start is None:
+        return None
+    night = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    out = _parse_when(b.ends_at)
+    last = (out.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)) if out else night
+    stop = stop_on(stops_for(session, trip), night)
+    if stop is None:
+        if not b.city.strip():
+            return None
+        stop = TripStop(trip_id=trip.id, city=b.city.strip()[:120], start_date=night, end_date=max(last, night))
+        session.add(stop)
+    stop.stay, stop.source = (b.title or "")[:300], "email"
+    session.flush()
+    return stop
 
 
 def _parse_when(value: str) -> datetime | None:
@@ -145,6 +171,7 @@ class _Found(llm.Lenient):
     for_whom: str = Field(default="", description="Who it suits, e.g. 'all three', 'Kelli and Kathy', 'the owner, solo'")
     url: str = ""
     why: str = Field(default="", description="One plain line on why it fits these travelers")
+    needs_booking: bool = Field(default=False, description="For an idea or event: needs a reservation or tickets ahead")
 
 
 class _FoundList(llm.Lenient):
@@ -179,6 +206,7 @@ def research(session: Session, trip: Trip) -> int:
     end = trip.end_date or trip.start_date
     rules = cos_cards.rules_text(session)
     booked = items_for(session, trip)["bookings"]
+    stops = stops_for(session, trip)
     res = llm.generate(
         purpose="trip_research", role="search",
         system=("You plan an upcoming trip, like a sharp concierge. Use web search. Events must actually happen during "
@@ -191,6 +219,9 @@ def research(session: Session, trip: Trip) -> int:
         user=(f"Trip: {describe(trip)}. Dates: {trip.start_date:%Y-%m-%d} to {end:%Y-%m-%d}. "
               f"Today is {today():%A %Y-%m-%d}.\n"
               + (f"Trip notes (who's going, the plan): {trip.notes}\n" if trip.notes else "")
+              + (f"Route, city by night: {stops_text(stops)}. Put each idea in the city where they'll be, and set "
+                 "'when' to the day it fits best.\n" if stops else "")
+              + (f"Already in the day plan: {plan_text(session, trip, 40)}\n" if plan_text(session, trip, 1) else "")
               + (f"Booked so far: {'; '.join(b.title for b in booked[:12])}\n" if booked else "")
               + (f"Already on the list (don't repeat): {'; '.join(known[:60])}\n" if known else "")
               + "Find up to 8 new things. Lead with anything to book ahead whose window is open or opens before the "
@@ -198,20 +229,24 @@ def research(session: Session, trip: Trip) -> int:
                 "exhibitions, sports, seasonal things) and ideas that fit the group (food, neighborhoods, shops, day "
                 "trips, a run for the owner). "
                 'JSON: {"items": [{"kind": "book|event|idea", "title": "...", "when": "YYYY-MM-DD", "book_by": "", '
-                '"booking_note": "", "city": "", "for_whom": "", "url": "...", "why": "..."}]}'),
+                '"booking_note": "", "city": "", "for_whom": "", "url": "...", "why": "...", "needs_booking": false}]}'),
         max_tokens=5000, effort="low", schema=_FoundList, web_search=True, max_searches=6, critical=True,
         fake=lambda: _FoundList(items=[]),
     )
     seen = {t.lower() for t in known}
     found: list[_Found] = []
+    rows: list[TripItem] = []
     for f in res.parsed.items[:8]:
         if not f.title or f.title.lower() in seen:
             continue
         details = " · ".join(x for x in (f.why, f"Book by {f.book_by}" if f.book_by else "", f.booking_note,
-                                         f.city, f"For {f.for_whom}" if f.for_whom else "") if x)
-        session.add(TripItem(trip_id=trip.id, kind="event" if f.kind == "event" or (f.kind == "book" and f.when) else "idea",
-                             title=f.title[:500], details=details[:1000], url=f.url if f.url.startswith("http") else "",
-                             starts_at=_parse_when(f.when), source="research"))
+                                         f.city, f"For {f.for_whom}" if f.for_whom else "",
+                                         NEEDS_BOOKING if f.needs_booking and f.kind != "book" else "") if x)
+        row = TripItem(trip_id=trip.id, kind="event" if f.kind == "event" or (f.kind == "book" and f.when) else "idea",
+                       title=f.title[:500], details=details[:1000], url=f.url if f.url.startswith("http") else "",
+                       starts_at=fit_day(trip, stops, _parse_when(f.when), f.city), source="research")
+        session.add(row)
+        rows.append(row)
         seen.add(f.title.lower())
         found.append(f)
     trip.last_researched_at = utcnow()
@@ -219,7 +254,7 @@ def research(session: Session, trip: Trip) -> int:
     if found:
         from app.jobs import _cos
 
-        _cos(session, "trip_finds", trip, found)
+        _cos(session, "trip_finds", trip, found, rows)
     return len(found)
 
 
@@ -245,6 +280,271 @@ def items_for(session: Session, trip: Trip) -> dict[str, list[TripItem]]:
     ideas = [r for r in rows if r.kind == "idea"]
     notes = [r for r in rows if r.kind == "note"]
     return {"bookings": bookings, "events": events, "ideas": ideas, "notes": notes}
+
+
+# --- the route, the day plan, and what to do with an idea ---------------------------------------------
+
+
+def _day0(dt: datetime | None) -> datetime | None:
+    return dt.replace(hour=0, minute=0, second=0, microsecond=0) if dt else None
+
+
+def stops_for(session: Session, trip: Trip) -> list[TripStop]:
+    return sorted(session.scalars(select(TripStop).where(TripStop.trip_id == trip.id)),
+                  key=lambda st: (st.start_date or datetime.max, st.id))
+
+
+def stop_dates(stop: TripStop) -> str:
+    """'Jan 11-12' or 'Jan 15' (the nights there)."""
+    if not stop.start_date:
+        return ""
+    end = stop.end_date or stop.start_date
+    if end.date() == stop.start_date.date():
+        return f"{stop.start_date:%b %-d}"
+    return f"{stop.start_date:%b %-d}–{end:%-d}" if end.month == stop.start_date.month else f"{stop.start_date:%b %-d}–{end:%b %-d}"
+
+
+def stop_on(stops: list[TripStop], day: datetime) -> TripStop | None:
+    d = day.date()
+    for st in stops:
+        if st.start_date and st.start_date.date() <= d <= (st.end_date or st.start_date).date():
+            return st
+    return None
+
+
+def stops_text(stops: list[TripStop]) -> str:
+    return "; ".join(f"{stop_dates(st)} {st.city}" + (f" ({st.stay})" if st.stay else "") for st in stops)
+
+
+def fit_day(trip: Trip, stops: list[TripStop], when: datetime | None, city: str = "") -> datetime | None:
+    """The day an idea fits: its own date if it's during the trip, else the first night in its city."""
+    start, end = _day0(trip.start_date), _day0(trip.end_date or trip.start_date)
+    if when and start and start <= _day0(when) <= end:
+        return when
+    c = (city or "").lower()
+    for st in stops:
+        if c and st.start_date and (st.city.lower() in c or c in st.city.lower()):
+            return st.start_date
+    return None
+
+
+def plan_lines(session: Session, trip: Trip) -> list[TripItem]:
+    """Bookings and plan lines, by time; a line with no time sorts after the timed ones that day."""
+    rows = session.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.dismissed.is_(False),
+                                                  TripItem.kind.in_(BOOKING_KINDS + ("plan",))))
+    return sorted(rows, key=lambda r: (r.starts_at is None, _day0(r.starts_at) or datetime.max,
+                                       (r.starts_at.hour, r.starts_at.minute) == (0, 0) if r.starts_at else True,
+                                       r.starts_at or datetime.max, r.id))
+
+
+def plan_text(session: Session, trip: Trip, limit: int) -> str:
+    rows = [r for r in plan_lines(session, trip) if r.starts_at][:limit]
+    return "; ".join(f"{when_label(r.starts_at)} {r.title}" for r in rows)
+
+
+def time_label(dt: datetime | None) -> str:
+    """'7:30 PM', or '' when no time is known."""
+    if not dt or (dt.hour, dt.minute) == (0, 0):
+        return ""
+    return f"{dt:%-I:%M %p}"
+
+
+def idea_cards(session: Session, trip: Trip) -> dict:
+    """This trip's cards by subject key (latest card per subject)."""
+    from app.models import Card, Subject
+
+    subs = list(session.scalars(select(Subject).where(Subject.key.like(f"trips:{trip.id}:%"))))
+    by_id = {c.id: c for c in session.scalars(select(Card).where(Card.id.in_([s.last_card_id for s in subs if s.last_card_id] or [0])))}
+    return {s.key: by_id[s.last_card_id] for s in subs if s.last_card_id in by_id}
+
+
+def ideas_for(session: Session, trip: Trip) -> list[dict]:
+    """Ideas and events not yet in the plan, each with the card it came with (if any) and the day it fits."""
+    from app.cos import cards as cos_cards
+
+    by_key = idea_cards(session, trip)
+    start, end = _day0(trip.start_date), _day0(trip.end_date or trip.start_date)
+    out = []
+    for item in session.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.dismissed.is_(False),
+                                                       TripItem.kind.in_(["idea", "event"])).order_by(TripItem.id.desc())):
+        card = by_key.get(cos_cards.subject_key("trips", str(trip.id), item.title))
+        if card is not None and (card.kind != "fyi" or card.action_taken in ("mute", "dismiss", "less", "plan", "tobook")):
+            continue  # a booking decision lives on To book; a declined idea is gone
+        day = _day0(item.starts_at) if item.starts_at and start and start <= _day0(item.starts_at) <= end else None
+        out.append({"item": item, "card": card if card is not None and card.status == "open" else None, "day": day,
+                    "needs_booking": NEEDS_BOOKING in (item.details or ""),
+                    "label": f"Add to {day:%a %b %-d}" if day else "Add to plan"})
+    return out
+
+
+def to_book(session: Session, trip: Trip) -> list:
+    """The To book list: booking decisions for this trip, open or waiting on a reminder."""
+    from app.models import Subject
+
+    rows = []
+    for key, card in idea_cards(session, trip).items():
+        subj = session.get(Subject, card.subject_id)
+        if card.kind in ("decision", "urgent") and (card.status == "open" or (subj and subj.state == "snoozed")):
+            if key.startswith(f"trips:{trip.id}:task") or key.endswith("week-out"):
+                continue
+            rows.append(card)
+    return sorted(rows, key=lambda c: c.created_at)
+
+
+def days(session: Session, trip: Trip) -> list[dict]:
+    """The trip as days: where you are, what's booked and planned, and ideas that fit that day."""
+    if not trip.start_date:
+        return []
+    start, end = _day0(trip.start_date), _day0(trip.end_date or trip.start_date)
+    stops = stops_for(session, trip)
+    lines = plan_lines(session, trip)
+    ideas = ideas_for(session, trip)
+    out = []
+    d, n = start, 1
+    while d <= end and n <= 60:
+        here, before = stop_on(stops, d), stop_on(stops, d - timedelta(days=1))
+        if here and before and before.city != here.city:
+            place = f"{before.city} → {here.city}"
+        elif here:
+            place = here.city
+        elif before:
+            place = f"Leaving {before.city}"
+        else:
+            place = ""
+        out.append({"n": n, "date": d, "place": place, "stay": here.stay if here else "",
+                    "lines": [r for r in lines if r.starts_at and _day0(r.starts_at) == d],
+                    "ideas": [i for i in ideas if i["day"] == d]})
+        d, n = d + timedelta(days=1), n + 1
+    return out
+
+
+def remind_date(book_by: str = "") -> datetime:
+    """When to remind about booking: the book-by date if it's ahead, else in 3 days (9am Eastern, as snoozes are)."""
+    from app.cos import cards as cos_cards
+
+    now = utcnow()
+    when = _parse_when(book_by)
+    if when and when.date() > now.date():
+        return when.replace(hour=14, minute=0, second=0, microsecond=0)
+    return cos_cards.snooze_until("3d", now)
+
+
+def booking_reminder(session: Session, trip: Trip, item: TripItem, book_by: str = ""):
+    """Put an idea on To book: a booking decision that waits for its reminder before it reaches the Desk."""
+    from app.cos import cards as cos_cards
+    from app.models import Subject
+
+    remind = remind_date(book_by)
+    day = f"Planned for {item.starts_at:%a %b %-d}. " if item.kind == "plan" and item.starts_at else ""
+    why = (item.details or "").split(" · ")[0] if item.details else ""
+    card = cos_cards.propose(
+        session, key=cos_cards.subject_key("trips", str(trip.id), "book", item.title), area="trips", kind="decision",
+        title=f"Book {item.title}"[:300], body=(day + why).strip(),
+        facts={"trip": trip.name, "item": str(item.id), "day": f"{item.starts_at:%Y-%m-%d}" if item.starts_at else ""},
+        actions=[{"verb": "done", "label": "Booked it"}, {"verb": "snooze", "label": "Remind me in 3 days", "arg": "3d"},
+                 {"verb": "mute", "label": "Not for us"}],
+        how={"why": f"You put it on the To book list for {trip.name}.", "facts": [describe(trip)],
+             "sources": [item.url] if item.url else [], "checks": [], "reasons": ["Already booked", "Changed our plans"],
+             "trip_item_id": item.id},
+        expires_at=item.starts_at or trip.start_date,
+    )
+    if card is None:
+        return None, remind
+    subj = session.get(Subject, card.subject_id)
+    card.status, card.action_taken, card.acted_at = "acted", "snooze", utcnow()  # on the list now, on the Desk when it's time
+    card.undo = {"state": "open", "snooze_until": None}
+    subj.state, subj.snooze_until = "snoozed", remind
+    session.flush()
+    return card, remind
+
+
+def act_on_idea(session: Session, item: TripItem, verb: str, day: datetime | None = None, book_by: str = "") -> tuple[str, dict]:
+    """'Add to <day>' (plan) or 'To book only' (tobook). Returns the confirmation and what Undo needs."""
+    trip = session.get(Trip, item.trip_id)
+    undo = {"item_id": item.id, "kind": item.kind, "starts_at": item.starts_at.isoformat() if item.starts_at else None}
+    if verb == "plan":
+        keep_time = item.starts_at and day and _day0(item.starts_at) == day
+        item.kind, item.starts_at = "plan", (item.starts_at if keep_time else day)
+        msg = f"Added to {day:%a %b %-d}." if day else "Added to your plan. Pick a day for it on the trip page."
+        if NEEDS_BOOKING in (item.details or ""):
+            card, remind = booking_reminder(session, trip, item, book_by)
+            if card is not None:
+                undo["book_card_id"] = card.id
+                msg += f" It's on your To book list too; I'll remind you to book it {remind:%b %-d}."
+    else:
+        item.kind = "tobook"
+        card, remind = booking_reminder(session, trip, item, book_by)
+        if card is not None:
+            undo["book_card_id"] = card.id
+        msg = f"On your To book list. I'll remind you to book it {remind:%b %-d}."
+    session.flush()
+    undo["line"] = {"day": f"{item.starts_at:%Y-%m-%d}" if item.kind == "plan" and item.starts_at else "",
+                    "time": time_label(item.starts_at) if item.kind == "plan" else "", "title": item.title,
+                    "tobook": bool(undo.get("book_card_id"))}
+    if item.kind != "plan":
+        undo["line"]["title"] = ""  # nothing to show on a day
+    return msg, undo
+
+
+def booked(session: Session, card) -> dict | None:
+    """'Booked it' on a trip booking card: the thing goes into the day plan. Returns what Undo needs."""
+    from app.models import Subject
+
+    item = (session.get(TripItem, (card.how or {}).get("trip_item_id") or 0)
+            or _item_for_key(session, session.get(Subject, card.subject_id), card.title.removeprefix("Reminder: ")))
+    trip = session.get(Trip, item.trip_id) if item is not None else None
+    if item is None or trip is None or item.dismissed:
+        return None
+    undo = {"item_id": item.id, "kind": item.kind, "starts_at": item.starts_at.isoformat() if item.starts_at else None}
+    item.kind = "plan"
+    start, end = _day0(trip.start_date), _day0(trip.end_date or trip.start_date)
+    on_trip = bool(item.starts_at and start and start <= _day0(item.starts_at) <= end)
+    undo["message"] = (f"Booked. It's in your plan for {item.starts_at:%a %b %-d}." if on_trip
+                       else "Booked. It's in your plan; pick a day for it on the trip page.")
+    undo["line"] = {"day": f"{item.starts_at:%Y-%m-%d}" if on_trip else "", "time": time_label(item.starts_at) if on_trip else "",
+                    "title": item.title, "tobook": False}
+    session.flush()
+    return undo
+
+
+def undo_idea(session: Session, undo: dict) -> None:
+    """Put an idea back as it was, and take its booking reminder off the list."""
+    from app.models import Card, Subject
+
+    item = session.get(TripItem, undo.get("item_id") or 0)
+    if item is not None:
+        item.kind = undo.get("kind") or "idea"
+        item.starts_at = datetime.fromisoformat(undo["starts_at"]) if undo.get("starts_at") else None
+        item.dismissed = False
+    book = session.get(Card, undo.get("book_card_id") or 0)
+    if book is not None:
+        subj = session.get(Subject, book.subject_id)
+        for c in session.scalars(select(Card).where(Card.subject_id == book.subject_id)):
+            session.delete(c)
+        if subj is not None:
+            session.delete(subj)
+    session.flush()
+
+
+def _item_for_key(session: Session, subj, title: str) -> TripItem | None:
+    """The trip item a card is about, for cards made before they carried its id ('trips:<trip id>:<title>')."""
+    m = re.match(r"trips:(\d+):", subj.key if subj is not None else "")
+    if not m:
+        return None
+    return session.scalar(select(TripItem).where(TripItem.trip_id == int(m.group(1)), TripItem.title == title[:500],
+                                                 TripItem.dismissed.is_(False)).limit(1))
+
+
+def card_verb(session: Session, card, verb: str, arg: str) -> tuple[str, dict]:
+    """A plan / tobook tap on a trip idea's card (Desk, trip page or email)."""
+    from app.models import Subject
+
+    subj = session.get(Subject, card.subject_id)
+    item = session.get(TripItem, (card.how or {}).get("trip_item_id") or 0) or _item_for_key(session, subj, card.title)
+    if item is None:
+        return "Done.", {}
+    day = _day0(_parse_when(arg)) if arg else None
+    return act_on_idea(session, item, verb, day, ((subj.facts if subj else None) or {}).get("book by", ""))
 
 
 def unsorted(session: Session) -> list[TripItem]:
@@ -329,6 +629,12 @@ def _trip_context(session: Session, trip: Trip) -> str:
     for b in items["bookings"]:
         lines.append(f"{KIND_LABELS[b.kind]}: {b.title}" + (f" ({when_label(b.starts_at)})" if b.starts_at else "")
                      + (f". {b.details}" if b.details else ""))
+    stops = stops_for(session, trip)
+    if stops:
+        lines.append(f"Route, city by night: {stops_text(stops)}")
+    plan = plan_text(session, trip, 60)
+    if plan:
+        lines.append(f"Day plan: {plan}")
     if trip.notes:
         lines.append(f"The owner's notes for this trip: {trip.notes}")
     return "\n".join(lines)

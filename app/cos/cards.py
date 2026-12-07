@@ -31,7 +31,7 @@ DEFAULT_ACTIONS = {
     "fyi": [{"verb": "done", "label": "Thanks"}, {"verb": "less", "label": "Less like this"}],
 }
 QUIET_AFTER_NO_DAYS = 30  # a subject the owner dismissed or marked "less like this" stays quiet this long
-VERBS = {"done", "dismiss", "good", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
+VERBS = {"done", "dismiss", "good", "snooze", "mute", "less", "undo", "more", "task", "unmute", "plan", "tobook"}
 # Taps that become a learned instruction, and ask for an optional "why" afterwards.
 RULE_PREFIX = {"mute": "Not for me", "less": "Less like this", "good": "More like this"}
 ASK_WHY = tuple(RULE_PREFIX)
@@ -142,8 +142,12 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
             rule = session.get(Instruction, before["instruction_id"])
             if rule is not None:
                 rule.active = False
+        if before.get("trip"):
+            from app import trips
+
+            trips.undo_idea(session, before["trip"])
         card.status, card.action_taken, card.acted_at, card.undo, card.reason = "open", "", None, {}, ""
-        return "Undone. It's back on your desk."
+        return "Undone." if before.get("trip") else "Undone. It's back on your desk."
     if verb == "unmute":
         subj.state = "done"  # quiet for these facts, but new facts can bring it back
         return "Unmuted. New developments on this will reach you again."
@@ -152,10 +156,24 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
     card.status, card.action_taken, card.acted_at = "acted", verb, now
     if verb == "done":
         subj.state = "done"
+        if card.kind != "fyi" and subj.key.startswith("trips:"):  # "Booked it": into the trip's day plan
+            from app import trips
+
+            extra = trips.booked(session, card)
+            if extra:
+                card.undo = {**card.undo, "trip": extra, "message": extra["message"]}
+                return extra["message"]
         return "Done."
     if verb == "dismiss":  # cleared, not interested; never listed as done
         subj.state = "done"
         return "Dismissed."
+    if verb in ("plan", "tobook"):  # a trip idea: into the day plan, or onto the To book list
+        from app import trips
+
+        subj.state = "done"
+        message, extra = trips.card_verb(session, card, verb, arg)
+        card.undo = {**card.undo, "trip": extra, "message": message}
+        return message
     if verb == "snooze":
         subj.state, subj.snooze_until = "snoozed", snooze_until(arg, now)
         return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
@@ -175,7 +193,8 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
 
 AREA_LABELS = {"inciardi": "Inciardi", "races": "Races", "running": "Running", "trips": "Trips", "travel": "Travel",
                "wallet": "Wallet", "deals": "Deals", "reading": "Reading list", "youtube": "YouTube", "other": ""}
-ACTION_WORDS = {"done": "Done", "dismiss": "Dismissed", "good": "More like this", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
+ACTION_WORDS = {"done": "Done", "dismiss": "Dismissed", "good": "More like this", "plan": "Added to the plan",
+                "tobook": "On the To book list", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
                 "more": "Looking into it", "task": "Task started"}
 
 
@@ -187,6 +206,8 @@ def confirmation(session: Session, card: Card) -> str:
         return "It's back on your desk."
     if verb == "snooze" and subj.snooze_until:
         return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
+    if verb in ("plan", "tobook") or (card.undo or {}).get("message"):
+        return (card.undo or {}).get("message") or "Added to your plan."
     return {"done": "Done.", "dismiss": "Dismissed.", "good": "Noted. More like this.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
             "more": "On it. You'll get a card when it's ready.", "task": "On it."}.get(verb, "Done.")
 
