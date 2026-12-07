@@ -158,6 +158,10 @@ def extract_json(text: str) -> Any:
     raise LlmError("no JSON found in model output")
 
 
+# Structured-output errors that mean "ask for plain JSON instead", not "this request is wrong".
+STRUCTURED_FALLBACK_ERRORS = ("too complex", "grammar compilation")
+
+
 def generate(
     *,
     purpose: str,
@@ -231,11 +235,12 @@ def generate(
                 total_cost = cost_of(model, resp.usage)
                 _record(purpose, model, resp.usage, 0, total_cost)
             except Exception as e:
-                # Structured outputs reject some nested schemas ("Schema is too complex"). Ask for plain JSON
-                # instead; the prompts describe the shape, and the parsing below (with a repair pass) handles it.
-                if "too complex" not in str(e).lower():
+                # Structured outputs reject some nested schemas ("Schema is too complex") and sometimes give up
+                # compiling one ("Grammar compilation timed out"). Ask for plain JSON instead; the prompts describe
+                # the shape, and the parsing below (with a repair pass) handles it.
+                if not any(m in str(e).lower() for m in STRUCTURED_FALLBACK_ERRORS):
                     raise
-                log.warning("%s: schema too complex for structured outputs; asking for plain JSON", purpose)
+                log.warning("%s: structured outputs failed (%s); asking for plain JSON", purpose, str(e)[:160])
                 resp, total_cost = _create_with_pause_handling(messages_api, kwargs, purpose, model)
         else:
             resp, total_cost = _create_with_pause_handling(messages_api, kwargs, purpose, model)

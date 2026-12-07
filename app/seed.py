@@ -487,6 +487,20 @@ def _retire_old_board_settings(session: Session) -> str:
     return f"removed {gone} old board settings"
 
 
+def _retry_6pm_chief_of_staff(session: Session) -> str:
+    """Dec 7, 2026: the 6pm run's Chief of Staff step failed (the API timed out compiling the reply format), so the
+    wider second look at the last three days never happened. Marking that run failed lets the next tick run it again,
+    before the 7pm daily 1:1 goes out."""
+    from app.models import JobRun
+
+    run = session.scalar(select(JobRun).where(JobRun.key == "cycle:2026-12-07:pm"))
+    if run is None or run.status != "ok" or "chief of staff" in (run.detail or ""):
+        return "nothing to retry"
+    run.status = "error"
+    run.detail = (run.detail or "") + "; the Chief of Staff step failed, so this run will be retried"
+    return "6pm run marked for a retry"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -508,6 +522,7 @@ MIGRATIONS = [
     ("2026-12-07-wide-open-relook", _wide_open_relook),
     ("2026-12-07-trip-finds-restart", _trip_finds_restart),
     ("2026-12-07-retire-old-board-settings", _retire_old_board_settings),
+    ("2026-12-07-retry-6pm-chief-of-staff", _retry_6pm_chief_of_staff),
 ]
 
 

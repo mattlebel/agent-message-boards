@@ -84,9 +84,13 @@ def cycle(session: Session) -> str:
     travel.backfill_new_regions(session)  # regions whose archive search hasn't worked yet
     trips.research_due_trips(session)  # ideas and events for upcoming trips
     races.research_due_races(session)  # registration windows, draws, cutoffs
-    cos = _cos(session, "cycle") or ""
-    return (f"{len(new)} new items, {alerts} urgent, {scored} scored, {filtered} card offers filtered"
-            f"{'; ' + cos if cos else ''}, spent today ${llm.spent_today():.2f}")
+    cos = _cos(session, "cycle")
+    summary = f"{len(new)} new items, {alerts} urgent, {scored} scored, {filtered} card offers filtered"
+    if cos is None:
+        # Fetching and scoring are saved; failing the run makes the next tick try again (items the Chief of
+        # Staff didn't get to stay unseen, so nothing is lost).
+        raise RuntimeError(f"{summary}; the Chief of Staff step failed, so this run will be retried")
+    return f"{summary}; {cos}, spent today ${llm.spent_today():.2f}"
 
 
 def cos_morning(session: Session) -> str:

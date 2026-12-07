@@ -167,3 +167,55 @@ def test_tick_schedule(monkeypatch):
     assert calls == []
     with session_scope() as s:
         settings_store.set(s, "paused", False)
+
+
+def test_structured_output_timeout_falls_back_to_plain_json(monkeypatch):
+    """'Grammar compilation timed out' asks again for plain JSON instead of failing the step."""
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    from app import llm
+
+    class Answer(BaseModel):
+        ok: bool = False
+
+    def parse(**kw):
+        raise Exception("Error code: 400 - {'message': 'Grammar compilation timed out'}")
+
+    monkeypatch.setattr(config, "LLM_FAKE", False)
+    monkeypatch.setattr(llm, "client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse))))
+    resp = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text='{"ok": true}')])
+    monkeypatch.setattr(llm, "_create_with_pause_handling", lambda *a: (resp, 0.0))
+    init_db()
+    res = llm.generate(purpose="t", role="leader", system="s", user="u", schema=Answer, critical=True)
+    assert res.parsed.ok is True
+
+
+def test_cycle_retries_when_chief_of_staff_fails(monkeypatch):
+    """A failed Chief of Staff step fails the run, so the next tick in the window runs it again."""
+    init_db()
+    for name in ("process_pending",):
+        monkeypatch.setattr(jobs.inbound, name, lambda s: None)
+    monkeypatch.setattr(jobs.strava, "refresh_summary", lambda s: None)
+    monkeypatch.setattr(jobs.ingest, "run_ingest", lambda s, **k: [])
+    monkeypatch.setattr(jobs, "ebay_digests", lambda s: [])
+    monkeypatch.setattr(jobs, "alerts_for_pending", lambda s: 0)
+    monkeypatch.setattr(jobs.triage, "triage", lambda s: 0)
+    monkeypatch.setattr(jobs.wallet, "check_offers", lambda s: 0)
+    for name in ("classify_new", "backfill_new_regions"):
+        monkeypatch.setattr(jobs.travel, name, lambda s: None)
+    monkeypatch.setattr(jobs.trips, "research_due_trips", lambda s: None)
+    monkeypatch.setattr(jobs.races, "research_due_races", lambda s: None)
+    results = [None, "chief of staff: looked at 3 items"]
+    monkeypatch.setattr(jobs, "_cos", lambda s, fn, *a: results.pop(0))
+    monkeypatch.setattr(jobs, "_notify", lambda job: None)
+    with session_scope() as s:
+        for r in s.scalars(select(JobRun)):
+            s.delete(r)
+    jobs.run_job("cycle", jobs.cycle, key="cycle:x:pm")
+    jobs.run_job("cycle", jobs.cycle, key="cycle:x:pm")
+    with session_scope() as s:
+        runs = list(s.scalars(select(JobRun).order_by(JobRun.id)))
+        assert [r.status for r in runs] == ["error", "ok"]
+        assert "will be retried" in runs[0].detail and "chief of staff: looked at 3" in runs[1].detail
