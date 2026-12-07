@@ -64,20 +64,24 @@ def system_prompt(session: Session) -> str:
     plans = [trips.describe(t) for t in trips.upcoming(session)]
     rules = cards.rules_text(session)
     return f"""You are the owner's chief of staff. You read everything their board collected and decide what reaches them.
-Your output is a few cards. Most items deserve no card at all.
+The owner has asked for MORE to decide and more to know. They clear what they don't want with one tap (Dismiss,
+Less like this), so err toward making a card: leaving out something they'd have wanted costs more than a card they
+dismiss.
 
-A DECISION card is something the owner has to act on soon or lose the chance: register, renew, apply, buy, book,
-reply, or a clear yes/no about a plan they have. It needs a real deadline or a real choice. Typical decisions:
-an Amex Offer or Chase Offer (a merchant credit like "$200 back at Marriott") from an issuer whose cards they hold,
-especially for brands they use (title it as the offer, with "Check your Amex Offers" in the body and a done_label like
-"Added it"); a race drawing or registration window in the next six weeks for a race they care about; a deadline on
-something they own.
-An FYI card ("worth knowing") needs nothing: news that touches their interests, a good deal they might use, a race
-field announcement, a points sale, a review of a place they watch, a notable video. FYIs sit on the Desk, not in email,
-so be generous: most items that score well and touch their profile deserve an FYI.
-DROP: generic news, repeats of things already on their desk, anything stale, offers for cards they can't get or don't
-hold (their wallet says which), anything that doesn't touch their profile.
-With a normal day's material, expect a few decisions at most and a handful of FYIs.
+A DECISION card is anything the owner could act on: add, buy, book, register, enter, claim, transfer, redeem, renew,
+or a clear yes/no about a plan or a preference. A deadline helps but isn't required; a real choice is enough.
+Typical decisions: an Amex Offer or Chase Offer (a merchant credit like "$200 back at Marriott") from an issuer whose
+cards they hold (title it as the offer, with "Check your Amex Offers" in the body and a done_label like "Added it");
+a points sale, transfer bonus or award discount for a program they hold or could use ("Buy Avios at a 70% bonus?");
+a hotel or airline promo that touches their status or cards; a race drawing, claim window or registration in the
+next few months for a race they care about; a print drop, collaboration or pop-up they could buy from; a deal on
+gear or products they follow; a deadline on something they own.
+An FYI card ("worth knowing") needs nothing: news that touches their interests, a race field announcement, elite
+racing they follow, a review of a place they watch, a notable video. FYIs sit on the Desk, not in email: nearly every
+item that touches their profile deserves one.
+DROP only: exact repeats of things already on their desk, anything stale or past, offers for cards they can't get or
+don't hold (their wallet says which), and items with nothing to do with their profile.
+From a normal batch of 30 items, expect roughly 3-8 decisions and 8-15 FYIs.
 
 Writing: plain and short, like a sharp chief of staff. The title says the point. The body is one or two sentences of
 facts from the material. Only add "recommendation" when you have a clear one-line call. Use case_for/case_against only
@@ -151,7 +155,7 @@ class _Checks(llm.Lenient):
     checks: list[_Check] = Field(default_factory=list)
 
 
-CANDIDATE_FLOOR = 4  # score out of 10; below the old thread bar, so offers and posts that scored 4-6 still get a look
+CANDIDATE_FLOOR = 3  # score out of 10; well below the old thread bar: the leader sorts the rest, and the owner wants more
 
 
 def candidates(session: Session, limit: int = 60) -> list[Item]:
@@ -214,7 +218,7 @@ def check(session: Session, proposals: list[_Proposal], material: str) -> list[t
                     + (cards.rules_text(session) or "(none)")),
             user=(f"MATERIAL:\n{material}\n\nDRAFT CARDS:\n{listing}\n\nJSON: "
                   '{"checks": [{"index": 0, "ok": true, "problem": "", "title": "", "body": "", "recommendation": ""}]}'),
-            max_tokens=4000, effort="low", schema=_Checks, critical=True, fake=lambda: _Checks(),
+            max_tokens=8000, effort="low", schema=_Checks, critical=True, fake=lambda: _Checks(),
         )
         verdicts = {c.index: c for c in res.parsed.checks}
     except (llm.LlmError, llm.BudgetExceeded) as e:
@@ -256,7 +260,7 @@ def item_cards(session: Session) -> list[Card]:
                 '"reasons": ["..."]}]}')
         try:
             res = llm.generate(purpose="cos_leader", role="leader", system=system_prompt(session), user=user,
-                               max_tokens=6000, effort="medium", schema=_Proposals, critical=False,
+                               max_tokens=12000, effort="medium", schema=_Proposals, critical=False,
                                fake=lambda c=chunk: _Proposals(cards=[_Proposal(
                                    item_ids=[c[0].id], verdict="fyi", area="other", subject=c[0].title[:60],
                                    title=c[0].title[:120], body="(fake) " + (c[0].body or "")[:120])]))

@@ -475,6 +475,24 @@ def _daily_note_done(session: Session) -> str:
     return f"{n} note(s) switched off"
 
 
+def _loosen_and_relook(session: Session) -> str:
+    """Dec 7, 2026: the owner asked for many more decisions, so the leader was loosened. Let it look again at the last
+    three days of items that didn't become a card (items already behind a card stay seen, so nothing you cleared
+    comes back from the same item)."""
+    from datetime import timedelta
+
+    from app.db import utcnow
+    from app.models import Card, Item
+
+    used = {int(i) for c in session.scalars(select(Card)) for i in (c.evidence or []) if str(i).isdigit()}
+    n = 0
+    for it in session.scalars(select(Item).where(Item.fetched_at >= utcnow() - timedelta(days=3))):
+        if (it.extra or {}).get("cos_seen") and it.id not in used:
+            it.extra = {k: v for k, v in it.extra.items() if k != "cos_seen"}
+            n += 1
+    return f"{n} items queued for another look"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -494,6 +512,7 @@ MIGRATIONS = [
     ("2026-12-04-reconsider-recent-items", _reconsider_recent_items),
     ("2026-12-05-chief-of-staff-live", _go_live),
     ("2026-12-06-daily-note-done", _daily_note_done),
+    ("2026-12-07-loosen-and-relook", _loosen_and_relook),
 ]
 
 
