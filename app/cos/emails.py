@@ -457,10 +457,15 @@ def questions(session: Session, n: int = 2, today: str | None = None) -> list[_Q
     plans = [trips.describe(t) for t in trips.upcoming(session)] or ["none"]
     asked = "\n".join(f"- {r.get('q', '')}" for r in (settings_store.get(session, "cos_recent_questions") or [])[-30:])
     words = {1: "one question", 2: "two questions", 3: "three questions"}.get(n, f"{n} questions")
+    soon = trips.upcoming(session, within_days=45)
     if today is not None:
         focus = (f"What came in today:\n{today}\n\nWrite the {words} whose answers would most change what you bring the "
                  "owner. Prefer questions about things that came in today (does this kind of drop, offer, race or deal "
                  "count for them?), then a goal you're unsure of or a rule that may be stale.")
+        if soon and n >= 2:
+            focus += (f" Make one of them about {soon[0].name}: something whose answer changes what you find or book "
+                      "for it (pace, food, who wants what on which day, what's worth booking). Its 'instruction' should "
+                      "name the trip.")
     else:
         focus = (f"Write the {words} whose answers would most change what you bring the owner next month (a goal "
                  "you're unsure of, a trip you don't know about, a rule that may be stale).")

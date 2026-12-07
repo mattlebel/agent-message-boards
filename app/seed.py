@@ -521,6 +521,27 @@ def _wide_open_relook(session: Session) -> str:
     return _loosen_and_relook(session)
 
 
+
+def _trip_finds_restart(session: Session) -> str:
+    """Dec 7, 2026: trip research now plans for everyone on the trip, flags things to book ahead, and its finds become
+    Desk cards. Research for trips that haven't started begins again under the new prompt: its earlier finds were
+    written for one person and never reached the Desk. Bookings, notes and task picks stay."""
+    from sqlalchemy import select
+
+    from app import trips
+    from app.models import TripItem
+
+    n = 0
+    for trip in trips.upcoming(session):
+        if not trip.start_date or trip.start_date < trips.today():
+            continue
+        for ti in session.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.source == "research",
+                                                         TripItem.dismissed.is_(False))):
+            session.delete(ti)
+            n += 1
+        trip.last_researched_at = None
+    return f"{n} earlier research finds cleared; research starts over"
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -543,6 +564,7 @@ MIGRATIONS = [
     ("2026-12-07-loosen-and-relook", _loosen_and_relook),
     ("2026-12-07-tidy-first-loose-run", _tidy_first_loose_run),
     ("2026-12-07-wide-open-relook", _wide_open_relook),
+    ("2026-12-07-trip-finds-restart", _trip_finds_restart),
 ]
 
 

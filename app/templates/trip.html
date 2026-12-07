@@ -14,7 +14,7 @@
     <textarea name="text" rows="3" required placeholder="Find the best places for dinner Sunday night for the two of us near the hotel. We've liked Neptune Oyster and Giulia."></textarea>
     <button type="submit">Send to the board</button>
   </form>
-  <p class="small muted" style="margin:0;">The board researches it with what it knows about this trip (dates, where you're staying, flights, your notes), posts the answer as a thread the agents discuss, adds the picks to this trip, and the next newsletter leads with it.</p>
+  <p class="small muted" style="margin:0;">The board researches it with what it knows about this trip (dates, where you're staying, flights, your notes), {% if cos_mode == 'live' %}adds the picks to this trip, and sends the answer to your Desk as a card.{% else %}posts the answer as a thread the agents discuss, adds the picks to this trip, and the next newsletter leads with it.{% endif %}</p>
   {% for t in tasks %}
   <hr>
   <p style="margin-bottom:.3rem;"><b>{{ t.text }}</b></p>

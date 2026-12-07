@@ -24,12 +24,14 @@ def test_trip_address_detection():
 def test_research_timing():
     today = trips.today()
     far = Trip(name="far", start_date=today + timedelta(days=90))
-    soon = Trip(name="soon", start_date=today + timedelta(days=20), last_researched_at=utcnow() - timedelta(days=1))
-    week = Trip(name="week", start_date=today + timedelta(days=5), last_researched_at=utcnow() - timedelta(days=1))
+    later = Trip(name="later", start_date=today + timedelta(days=50), last_researched_at=utcnow() - timedelta(days=1))
+    soon = Trip(name="soon", start_date=today + timedelta(days=30), last_researched_at=utcnow() - timedelta(hours=11))
+    just = Trip(name="just", start_date=today + timedelta(days=30), last_researched_at=utcnow() - timedelta(hours=3))
     past = Trip(name="past", start_date=today - timedelta(days=10), end_date=today - timedelta(days=3))
     assert not trips.research_due(far)
-    assert not trips.research_due(soon)  # every 3 days until the final week
-    assert trips.research_due(week)  # daily in the final week
+    assert not trips.research_due(later)  # every 3 days from 60 days out
+    assert trips.research_due(soon)  # morning and evening in the last 45 days
+    assert not trips.research_due(just)
     assert not trips.research_due(past)
     assert trips.research_due(Trip(name="new", start_date=today + timedelta(days=30)))
 
@@ -90,4 +92,117 @@ def test_trips_end_to_end(monkeypatch):
         assert "Kyoto Marathon expo" in prompts[0] and "Park Hyatt Kyoto" in prompts[0]  # bookings in the final week
         assert trips.for_newsletter(s)[1] == []  # each item goes out once
         s.delete(nl)
+        _cleanup(s)
+
+
+def test_trip_finds_become_cards(monkeypatch):
+    """Research plans for everyone on the trip; things to book ahead become decisions, the rest Worth knowing."""
+    from app.cos import cards, leader
+    from app.models import Card, Instruction, Subject
+
+    init_db()
+    prompts = []
+
+    def fake(**kw):
+        prompts.append(kw)
+        if kw["purpose"] == "trip_research":
+            return llm.LlmResult(text="", parsed=trips._FoundList(items=[
+                trips._Found(kind="book", title="Book sumo tickets for a Tokyo day", when="2027-01-12",
+                             book_by=(trips.today() + timedelta(days=4)).strftime("%Y-%m-%d"),
+                             booking_note="Sold on the official site; weekend seats go first.", city="Tokyo",
+                             for_whom="all three", url="https://sumo.example/tickets", why="The tournament overlaps your Tokyo days."),
+                trips._Found(kind="idea", title="Kuromon Market for lunch", city="Osaka", for_whom="all three",
+                             url="https://kuromon.example", why="Easy walk from Namba."),
+                trips._Found(kind="idea", title="Robot show (closed in 2020)", url="https://x.example", why="Fun."),
+            ]))
+        if kw["purpose"] == "cos_check":  # the check drops the one that can't be true
+            return llm.LlmResult(text="", parsed=leader._Checks(checks=[leader._Check(index=2, ok=False, problem="closed")]))
+        raise AssertionError(kw["purpose"])
+
+    monkeypatch.setattr(llm, "generate", fake)
+    with session_scope() as s:
+        s.add(Instruction(text="test-Skip anything with long lines", area="trips"))
+        trip = Trip(name="Japan test", destination="Tokyo, Osaka", start_date=trips.today() + timedelta(days=30),
+                    end_date=trips.today() + timedelta(days=42), notes="Going with two friends.")
+        s.add(trip)
+        s.flush()
+        assert trips.research(s, trip) == 3  # all three saved on the trip page
+        research = prompts[0]
+        assert "plan for the whole group" in research["system"] and "test-Skip anything with long lines" in research["system"]
+        assert "Going with two friends." in research["user"] and "book ahead" in research["user"]
+
+        rows = list(s.scalars(select(Card).join(Subject, Subject.id == Card.subject_id)
+                              .where(Subject.key.like(f"trips:{trip.id}:%")).order_by(Card.id)))
+        assert [(c.kind, c.title) for c in rows] == [("decision", "Book sumo tickets for a Tokyo day"),
+                                                     ("fyi", "Kuromon Market for lunch")]
+        book, idea = rows
+        assert [a["label"] for a in book.actions][0] == "Booked it" and book.actions[2]["label"] == "Not for us"
+        assert book.actions[1]["label"].startswith("Remind me ") and book.actions[1]["arg"] == book.how["facts"][1].split(": ")[1]
+        assert "For all three." in book.body and book.how["sources"] == ["https://sumo.example/tickets"]
+        assert book.how["reasons"] == leader.TRIP_REASONS and book.expires_at.strftime("%Y-%m-%d") == "2027-01-12"
+        assert idea.actions == cards.DEFAULT_ACTIONS["fyi"] and idea.expires_at == trip.end_date
+
+        # the next run doesn't repeat what's already on the trip
+        assert trips.research(s, trip) == 0
+        for c in rows:
+            s.delete(c)
+        for subj in s.scalars(select(Subject).where(Subject.key.like(f"trips:{trip.id}:%"))):
+            s.delete(subj)
+        for r in s.scalars(select(Instruction).where(Instruction.text.like("test-%"))):
+            s.delete(r)
+        _cleanup(s)
+
+
+def test_live_task_has_no_board_thread(monkeypatch):
+    from app import settings_store
+    from app.models import Card, Subject, TripTask
+
+    init_db()
+    with session_scope() as s:
+        settings_store.set(s, "cos_mode", "live")
+        trip = Trip(name="Live trip", destination="Osaka", start_date=trips.today() + timedelta(days=20))
+        s.add(trip)
+        s.flush()
+        trip_id = trip.id
+    client = TestClient(app)
+    try:
+        client.post(f"/trips/{trip_id}/task", data={"text": "Best ramen near Namba"})
+        with session_scope() as s:
+            task = s.scalar(select(TripTask).where(TripTask.trip_id == trip_id))
+            assert task.status == "done" and task.thread_id is None and task.picks
+            card = s.scalar(select(Card).join(Subject, Subject.id == Card.subject_id)
+                            .where(Subject.key == f"trips:task:{task.id}").order_by(Card.id.desc()).limit(1))
+            assert card is not None and card.title.startswith("Live trip: Best ramen")
+        page = client.get(f"/trips/{trip_id}").text
+        assert "What the board says" not in page and "sends the answer to your Desk as a card" in page
+    finally:
+        with session_scope() as s:
+            settings_store.set(s, "cos_mode", "shadow")
+            for c in s.scalars(select(Card).join(Subject, Subject.id == Card.subject_id).where(Subject.key.like("trips:task:%"))):
+                s.delete(c)
+            for subj in s.scalars(select(Subject).where(Subject.key.like("trips:task:%"))):
+                s.delete(subj)
+            for t in s.scalars(select(TripTask)):
+                s.delete(t)
+            _cleanup(s)
+
+
+def test_trip_finds_restart_migration():
+    from app.seed import _trip_finds_restart
+
+    init_db()
+    with session_scope() as s:
+        future = Trip(name="Future", start_date=trips.today() + timedelta(days=30), last_researched_at=utcnow())
+        done = Trip(name="Done", start_date=trips.today() - timedelta(days=20), end_date=trips.today() - timedelta(days=15))
+        s.add_all([future, done])
+        s.flush()
+        s.add_all([TripItem(trip_id=future.id, kind="idea", title="old find", source="research"),
+                   TripItem(trip_id=future.id, kind="hotel", title="Park Hyatt", source="email"),
+                   TripItem(trip_id=future.id, kind="idea", title="from a task", source="task"),
+                   TripItem(trip_id=done.id, kind="idea", title="past find", source="research")])
+        s.flush()
+        assert _trip_finds_restart(s).startswith("1 earlier")
+        s.flush()
+        left = sorted(t.title for t in s.scalars(select(TripItem)))
+        assert left == ["Park Hyatt", "from a task", "past find"] and future.last_researched_at is None
         _cleanup(s)

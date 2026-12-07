@@ -416,6 +416,55 @@ def trip_cards(session: Session) -> list[Card]:
     return made
 
 
+TRIP_REASONS = ["Already booked", "Not our thing", "No room in the plan"]
+
+
+def trip_finds(session: Session, trip, found: list) -> list[Card]:
+    """Trip research finds become cards, checked like any other: things to book ahead are decisions
+    (Booked it / Remind me / Not for us), events and ideas go to Worth knowing."""
+    from app import trips
+
+    today = _today()
+    proposals = []
+    for f in found:
+        decision = f.kind == "book"
+        facts = {k: v for k, v in (("when", f.when), ("book by", f.book_by), ("booking", f.booking_note),
+                                   ("city", f.city), ("for", f.for_whom)) if v}
+        body = " ".join(x.strip() for x in (f.why, f.booking_note if decision else "",
+                                            f"For {f.for_whom}." if f.for_whom else "") if x and x.strip())
+        proposals.append(_Proposal(verdict="decision" if decision else "fyi", area="trips", subject=f.title,
+                                   title=f.title, body=body, facts=facts, why=f.why,
+                                   sources=[f.url] if f.url.startswith("http") else [], remind_on=f.book_by))
+    material = (trips._trip_context(session, trip) + "\n\nRESEARCH FOUND TODAY (web search):\n"
+                + "\n".join(f"- {f.kind}: {f.title}. {f.why} " + " ".join(f"{k}: {v}." for k, v in (
+                    ("when", f.when), ("book by", f.book_by), ("booking", f.booking_note), ("city", f.city),
+                    ("for", f.for_whom), ("link", f.url)) if v) for f in found))
+    made = []
+    for p, notes in check(session, proposals, material):
+        decision = p.verdict == "decision"
+        happens = _day((p.facts or {}).get("when", ""))
+        if decision:
+            remind = _day(p.remind_on, hour=9)
+            later = ({"verb": "snooze", "label": f"Remind me {remind:%b %-d}", "arg": remind.strftime("%Y-%m-%d")}
+                     if remind and remind.date() > today.date() else {"verb": "snooze", "label": "Remind me tomorrow", "arg": "1d"})
+            actions = [{"verb": "done", "label": "Booked it"}, later, {"verb": "mute", "label": "Not for us"}]
+        else:
+            actions = None  # Thanks / Less like this
+        card = cards.propose(
+            session, key=cards.subject_key("trips", str(trip.id), p.subject or p.title), title=p.title.strip()[:300],
+            kind=p.verdict, body=p.body.strip(), area="trips", facts={str(k): str(v) for k, v in (p.facts or {}).items()},
+            actions=actions,
+            how={"why": p.why or f"Research for {trip.name}.", "facts": [f"{k}: {v}" for k, v in (p.facts or {}).items()]
+                 + [trips.describe(trip)], "sources": p.sources[:3], "checks": notes + ["Researched with web search"],
+                 "reasons": TRIP_REASONS},
+            expires_at=happens or (trip.start_date if decision else (trip.end_date or trip.start_date)),
+        )
+        if card is not None:
+            made.append(card)
+    session.commit()
+    return made
+
+
 def task_card(session: Session, task, trip) -> Card | None:
     """A finished trip task comes back as a card with its picks."""
     from app import trips

@@ -2,8 +2,9 @@
 
 Forward anything trip-related to travel-planning@<inbound domain> (or trips@). Claude matches it to a
 trip by destination and dates and pulls out the bookings. Unmatched emails wait in "Unsorted".
-Upcoming trips get researched (web search) when added, then every few days until departure, and the
-newsletter carries an "Upcoming trips" section.
+Upcoming trips get researched (web search) when added, then every few days, and twice a day in the last
+45 days. With the Chief of Staff on, each find becomes a card: things to book ahead are decisions, ideas and
+events go to Worth knowing (so they reach the morning scan and the daily 1:1).
 """
 
 from __future__ import annotations
@@ -135,11 +136,15 @@ def _parse_when(value: str) -> datetime | None:
 
 
 class _Found(llm.Lenient):
-    kind: str = Field(default="idea", description="event (dated, happening during the trip) or idea")
-    title: str = ""
-    when: str = Field(default="", description="ISO date for events, empty for ideas")
+    kind: str = Field(default="idea", description="book (must be booked or bought ahead), event (dated, during the trip) or idea")
+    title: str = Field(default="", description="Short card title; for 'book', name the action, e.g. 'Book sumo tickets for a Tokyo day'")
+    when: str = Field(default="", description="ISO date it happens, if dated")
+    book_by: str = Field(default="", description="For 'book': YYYY-MM-DD to book by (when it sells out, or when booking opens)")
+    booking_note: str = Field(default="", description="For 'book': when and where booking opens or closes, from the official page")
+    city: str = ""
+    for_whom: str = Field(default="", description="Who it suits, e.g. 'all three', 'Kelli and Kathy', 'the owner, solo'")
     url: str = ""
-    why: str = Field(default="", description="One plain line on why it fits this person")
+    why: str = Field(default="", description="One plain line on why it fits these travelers")
 
 
 class _FoundList(llm.Lenient):
@@ -147,48 +152,75 @@ class _FoundList(llm.Lenient):
 
 
 def research_due(trip: Trip, now: datetime | None = None) -> bool:
+    """Every 3 days from 60 days out; in the last 45 days, every cycle (morning and evening) so both emails have
+    something new about the trip."""
     now = now or utcnow()
     if not trip.start_date or (trip.end_date or trip.start_date) < today():
         return False
     days_out = (trip.start_date - today()).days
     if days_out > 60:
         return False
-    gap = timedelta(days=1) if days_out <= 7 else timedelta(days=3)
+    gap = timedelta(hours=10) if days_out <= 45 else timedelta(days=3)
     return trip.last_researched_at is None or trip.last_researched_at <= now - gap + timedelta(hours=1)
 
 
+TRAVELERS_NOTE = ("The profile below is the owner's. The trip notes say who else is going: plan for the whole group, "
+                   "and say who each thing suits. Things only the owner would want (runs, races) are fine, as solo "
+                   "outings that fit around the plan.")
+
+
 def research(session: Session, trip: Trip) -> int:
+    """Up to 8 new finds for the trip: things to book ahead, dated events, ideas. With the Chief of Staff on, each
+    becomes a card."""
+    from app.cos import cards as cos_cards
     from app.wallet import profile_text
 
     known = [i.title for i in session.scalars(select(TripItem).where(TripItem.trip_id == trip.id))]
     end = trip.end_date or trip.start_date
+    rules = cos_cards.rules_text(session)
+    booked = items_for(session, trip)["bookings"]
     res = llm.generate(
         purpose="trip_research", role="search",
-        system=("You plan trips for one person. Use web search. Events must actually happen during their dates; "
-                "ideas must fit who they are. Facts only, with real links. " + style.SELF_EDIT
-                + " Respond with JSON only.\n\nAbout them:\n" + profile_text(session)),
-        user=(f"Trip: {describe(trip)}. Dates: {trip.start_date:%Y-%m-%d} to {end:%Y-%m-%d}.\n"
-              + (f"Their notes: {trip.notes}\n" if trip.notes else "")
-              + (f"Already on the list (don't repeat): {'; '.join(known[:40])}\n" if known else "")
-              + "Find up to 8 new things: events during those dates (concerts, exhibitions, festivals, games, "
-                "races or group runs) and ideas that fit them (food, running routes, neighborhoods, shops). "
-                'JSON: {"items": [{"kind": "event|idea", "title": "...", "when": "YYYY-MM-DD", "url": "...", "why": "..."}]}'),
-        max_tokens=4000, effort="low", schema=_FoundList, web_search=True, max_searches=5, critical=True,
+        system=("You plan an upcoming trip, like a sharp concierge. Use web search. Events must actually happen during "
+                "the trip's dates; ideas must fit the travelers and the season. Facts only, with real links. For anything "
+                "that has to be booked or bought ahead (tickets that sell out, timed entry, popular restaurants, "
+                "ryokan, tours), find when booking opens or closes on the official page. Never put people's names in "
+                "search queries. " + style.SELF_EDIT + " Respond with JSON only.\n\n" + TRAVELERS_NOTE
+                + "\n\nAbout the owner:\n" + profile_text(session)
+                + (f"\n\nThe owner's standing instructions:\n{rules}" if rules else "")),
+        user=(f"Trip: {describe(trip)}. Dates: {trip.start_date:%Y-%m-%d} to {end:%Y-%m-%d}. "
+              f"Today is {today():%A %Y-%m-%d}.\n"
+              + (f"Trip notes (who's going, the plan): {trip.notes}\n" if trip.notes else "")
+              + (f"Booked so far: {'; '.join(b.title for b in booked[:12])}\n" if booked else "")
+              + (f"Already on the list (don't repeat): {'; '.join(known[:60])}\n" if known else "")
+              + "Find up to 8 new things. Lead with anything to book ahead whose window is open or opens before the "
+                "trip (kind 'book', with book_by and booking_note). Then events during those dates (festivals, "
+                "exhibitions, sports, seasonal things) and ideas that fit the group (food, neighborhoods, shops, day "
+                "trips, a run for the owner). "
+                'JSON: {"items": [{"kind": "book|event|idea", "title": "...", "when": "YYYY-MM-DD", "book_by": "", '
+                '"booking_note": "", "city": "", "for_whom": "", "url": "...", "why": "..."}]}'),
+        max_tokens=5000, effort="low", schema=_FoundList, web_search=True, max_searches=6, critical=True,
         fake=lambda: _FoundList(items=[]),
     )
     seen = {t.lower() for t in known}
-    added = 0
+    found: list[_Found] = []
     for f in res.parsed.items[:8]:
         if not f.title or f.title.lower() in seen:
             continue
-        session.add(TripItem(trip_id=trip.id, kind="event" if f.kind == "event" else "idea", title=f.title[:500],
-                             details=f.why[:1000], url=f.url if f.url.startswith("http") else "",
+        details = " · ".join(x for x in (f.why, f"Book by {f.book_by}" if f.book_by else "", f.booking_note,
+                                         f.city, f"For {f.for_whom}" if f.for_whom else "") if x)
+        session.add(TripItem(trip_id=trip.id, kind="event" if f.kind == "event" or (f.kind == "book" and f.when) else "idea",
+                             title=f.title[:500], details=details[:1000], url=f.url if f.url.startswith("http") else "",
                              starts_at=_parse_when(f.when), source="research"))
         seen.add(f.title.lower())
-        added += 1
+        found.append(f)
     trip.last_researched_at = utcnow()
     session.commit()
-    return added
+    if found:
+        from app.jobs import _cos
+
+        _cos(session, "trip_finds", trip, found)
+    return len(found)
 
 
 def research_due_trips(session: Session) -> int:
@@ -392,14 +424,15 @@ def run_task(session: Session, task_id: int) -> None:
     task.summary, task.picks = "", []
     task.status, task.error = "working", ""
     session.commit()
-    system = ("You do research and planning for one person's upcoming trip, like a sharp concierge. Use web search "
+    system = ("You do research and planning for an upcoming trip, like a sharp concierge. Use web search "
               "a lot, and fetch the pages that settle the details: official sites, Resy/OpenTable listings, "
               "museum and venue pages, recent news. Check what the request depends on (open on that day, the hours, "
               "price range, lines and purchase limits, distance from where they're staying) for this year's dates. "
               "Recommend only places and events you found. Give real links. Never put people's names in search "
               "queries. Facts only; no hype. Don't describe your research or its limits; if one detail that matters "
               "couldn't be confirmed, say so in a few words inside that pick (e.g. 'confirm Sunday hours'). "
-              + style.SELF_EDIT + " Respond with JSON only.\n\nAbout the owner:\n" + profile_text(session))
+              + style.SELF_EDIT + " Respond with JSON only.\n\n" + TRAVELERS_NOTE
+              + "\n\nAbout the owner:\n" + profile_text(session))
     known = board_knowledge(session, trip, task.text)
     user = (f"{_trip_context(session, trip)}\n\nToday is {today():%A %Y-%m-%d}.\n\n"
             + (f"WHAT THE BOARD ALREADY KNOWS (recent items it collected; use these facts and links, and check "
@@ -439,6 +472,14 @@ def run_task(session: Session, task_id: int) -> None:
                              url=p.url if p.url.startswith("http") else "", starts_at=_parse_when(p.when),
                              source="task",
                              newsletter_id=0))  # 0 = covered by the task's own thread, not "Upcoming trips"
+    live = settings_store.get(session, "cos_mode") == "live"
+    if live:  # the board agents are retired: the answer comes back on the trip page and as a card, no thread
+        task.status, task.finished_at = "done", utcnow()
+        session.commit()
+        from app.jobs import _cos
+
+        _cos(session, "task_card", task, trip)
+        return
     topic = ensure_task_topic(session)
     item = Item(topic_id=topic.id, dedupe_key=dedupe_key(f"trip-task:{task.id}:{utcnow().isoformat()}"),
                 title=f"{trip.name}: {task.text[:200]}",
@@ -459,8 +500,7 @@ def run_task(session: Session, task_id: int) -> None:
     from app.jobs import _cos
 
     _cos(session, "task_card", task, trip)
-    if settings_store.get(session, "cos_mode") != "live":
-        discussion.respond_to_owner(session, thread.id)
+    discussion.respond_to_owner(session, thread.id)
 
 
 def tasks_for(session: Session, trip: Trip) -> list:
