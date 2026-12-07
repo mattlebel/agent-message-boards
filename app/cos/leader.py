@@ -70,6 +70,8 @@ dismiss.
 
 A DECISION card is anything the owner could act on: add, buy, book, register, enter, claim, transfer, redeem, renew,
 or a clear yes/no about a plan or a preference. A deadline helps but isn't required; a real choice is enough.
+A decision names the specific thing: the merchant and amount, the race and its window, the product and price.
+"Check your offers" or "see what's new" is not a card.
 Typical decisions: an Amex Offer or Chase Offer (a merchant credit like "$200 back at Marriott") from an issuer whose
 cards they hold (title it as the offer, with "Check your Amex Offers" in the body and a done_label like "Added it");
 a points sale, transfer bonus or award discount for a program they hold or could use ("Buy Avios at a 70% bonus?");
@@ -78,7 +80,9 @@ next few months for a race they care about; a print drop, collaboration or pop-u
 gear or products they follow; a deadline on something they own.
 An FYI card ("worth knowing") needs nothing: news that touches their interests, a race field announcement, elite
 racing they follow, a review of a place they watch, a notable video. FYIs sit on the Desk, not in email: nearly every
-item that touches their profile deserves one.
+item that touches their profile deserves one. Travel is the exception: only travel news that touches programs, cards
+or status they hold, airports they use (NYC, Boston) or trips they planned. Airline and hotel product news elsewhere
+(new seats, lounges abroad, routes they won't fly, hotel openings) is DROP.
 DROP only: exact repeats of things already on their desk, anything stale or past, offers for cards they can't get or
 don't hold (their wallet says which), and items with nothing to do with their profile.
 From a normal batch of 30 items, expect roughly 3-8 decisions and 8-15 FYIs.
@@ -155,6 +159,7 @@ class _Checks(llm.Lenient):
     checks: list[_Check] = Field(default_factory=list)
 
 
+FYI_CAP_PER_AREA = 4  # per run, so one busy area (travel blogs) can't fill Worth knowing
 CANDIDATE_FLOOR = 3  # score out of 10; well below the old thread bar: the leader sorts the rest, and the owner wants more
 
 
@@ -193,6 +198,8 @@ def _actions(kind: str, p: _Proposal) -> list[dict]:
             a["label"] = p.done_label.strip()[:40]
         if a["verb"] == "mute" and p.mute_label.strip():
             a["label"] = p.mute_label.strip()[:40]
+            if "less like" in a["label"].lower():
+                a["verb"] = "less"  # the label promises a lesson, not a mute
     remind = _day(p.remind_on, hour=9)
     if kind == "decision" and remind and remind.date() > _today().date():
         acts = [a for a in acts if a["verb"] != "snooze"]
@@ -246,6 +253,7 @@ def item_cards(session: Session) -> list[Card]:
     from app.triage import item_brief
 
     made: list[Card] = []
+    fyis_by_area: dict[str, int] = {}
     items = candidates(session)
     for start in range(0, len(items), 30):
         chunk = items[start:start + 30]
@@ -272,6 +280,11 @@ def item_cards(session: Session) -> list[Card]:
             ids = [i for i in p.item_ids if i in by_id]
             first = by_id[ids[0]] if ids else None
             area = p.area if p.area in AREAS else "other"
+            if p.verdict == "fyi":
+                if fyis_by_area.get(area, 0) >= FYI_CAP_PER_AREA:
+                    log.info("FYI over the %s cap: %s", area, p.title)
+                    continue
+                fyis_by_area[area] = fyis_by_area.get(area, 0) + 1
             card = cards.propose(
                 session, key=cards.subject_key(area, p.subject or p.title), title=p.title.strip()[:300],
                 kind=p.verdict, body=p.body.strip(), area=area, facts={str(k): str(v) for k, v in (p.facts or {}).items()},

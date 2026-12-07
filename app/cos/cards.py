@@ -29,6 +29,7 @@ DEFAULT_ACTIONS = {
                  {"verb": "mute", "label": "Not for me"}],
     "fyi": [{"verb": "done", "label": "Thanks"}, {"verb": "less", "label": "Less like this"}],
 }
+QUIET_AFTER_NO_DAYS = 30  # a subject the owner dismissed or marked "less like this" stays quiet this long
 VERBS = {"done", "dismiss", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
 
 
@@ -79,6 +80,12 @@ def propose(session: Session, *, key: str, title: str, kind: str, body: str = ""
     subj = get_subject(session, key, title, area)
     if not should_card(subj, h, now):
         return None
+    if subj.state == "done" and subj.last_card_id:
+        # Reworded facts aren't news: after a Dismiss or Less like this, the subject stays quiet for a month.
+        last = session.get(Card, subj.last_card_id)
+        if (last is not None and last.action_taken in ("dismiss", "less") and last.acted_at
+                and last.acted_at > now - timedelta(days=QUIET_AFTER_NO_DAYS)):
+            return None
     previous = open_card(session, subj)
     if previous is not None:
         previous.status = "superseded"  # the new card carries the updated facts

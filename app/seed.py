@@ -493,6 +493,28 @@ def _loosen_and_relook(session: Session) -> str:
     return f"{n} items queued for another look"
 
 
+def _tidy_first_loose_run(session: Session) -> str:
+    """Dec 7, 2026: the first loosened run brought back the Brooklyn Half subject the owner had dismissed, made a vague
+    "check your Amex Offers" decision, and filed airline news the owner has no stake in. Those cards quietly expire
+    before the 7pm email; the Brooklyn Half subject goes back to dismissed."""
+    from app.models import Card, Subject
+
+    n = 0
+    stale = ["wallet:amex-offers-december-2026", "travel:travel-qantas-sydney-lounge-reopening",
+             "travel:travel-latam-embraer-e195-e2", "travel:travel-china-southern-a350-business",
+             "races:brooklyn-half-2027-entry"]
+    for subj in session.scalars(select(Subject).where(Subject.key.in_(stale))):
+        for c in session.scalars(select(Card).where(Card.subject_id == subj.id, Card.status == "open")):
+            c.status = "expired"
+            n += 1
+        dismissed = session.scalar(select(Card).where(Card.subject_id == subj.id, Card.action_taken == "dismiss")
+                                   .order_by(Card.id.desc()).limit(1))
+        if dismissed is not None:
+            subj.last_card_id = dismissed.id
+        subj.state = "done"
+    return f"{n} card(s) expired"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -513,6 +535,7 @@ MIGRATIONS = [
     ("2026-12-05-chief-of-staff-live", _go_live),
     ("2026-12-06-daily-note-done", _daily_note_done),
     ("2026-12-07-loosen-and-relook", _loosen_and_relook),
+    ("2026-12-07-tidy-first-loose-run", _tidy_first_loose_run),
 ]
 
 

@@ -152,3 +152,35 @@ def test_short_race_titles():
     assert short == "Payment deadline if selected in the lottery" and rest.startswith("reported by")
     short, _ = leader._short_label("Lottery opens")
     assert short == "Lottery opens"
+
+
+def test_fyi_cap_and_less_label(monkeypatch):
+    init_db()
+    with session_scope() as s:
+        _wipe_cos(s)
+        t = _topic(s)
+        items = [Item(topic_id=t.id, dedupe_key=dedupe_key(f"cap:{i}:{utcnow()}"), title=f"Travel post {i}", status="scored", score=6)
+                 for i in range(7)]
+        s.add_all(items)
+        s.flush()
+
+        def fake_generate(**kw):
+            if kw["purpose"] == "cos_leader":
+                travel = [leader._Proposal(item_ids=[it.id], verdict="fyi", area="travel", subject=f"post {i}", title=f"Travel post {i}")
+                          for i, it in enumerate(items[:6])]
+                offer = leader._Proposal(item_ids=[items[6].id], verdict="decision", area="wallet", subject="chewy offer",
+                                         title="Amex Offer: $15 back on $75+ at Chewy", done_label="Added it",
+                                         mute_label="Less like this")
+                return SimpleNamespace(parsed=leader._Proposals(cards=travel + [offer]))
+            return SimpleNamespace(parsed=leader._Checks())
+
+        monkeypatch.setattr(llm, "generate", fake_generate)
+        made = leader.item_cards(s)
+        assert sum(1 for c in made if c.kind == "fyi") == leader.FYI_CAP_PER_AREA  # travel can't flood Worth knowing
+        offer = next(c for c in made if c.kind == "decision")
+        assert [a["verb"] for a in offer.actions][-1] == "less"  # "Less like this" teaches, it doesn't mute
+        for it in items:
+            s.delete(it)
+        s.flush()
+        s.delete(t)
+        _wipe_cos(s)

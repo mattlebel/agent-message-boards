@@ -88,3 +88,23 @@ def test_button_tokens():
     assert links.read_token(token) == (42, "snooze", "2026-12-28")
     assert links.read_token(token + "x") is None
     assert links.action_url(7, "done").startswith("http://testserver/a/")
+
+
+def test_dismissed_stays_quiet_for_a_month():
+    init_db()
+    with session_scope() as s:
+        key = "test-quiet:brooklyn-half"
+        first = cards.propose(s, key=key, title="Brooklyn Half claim window open", kind="fyi", facts={"a": "1"}, now=NOW)
+        cards.apply_action(s, first, "dismiss", now=NOW)
+        reworded = cards.propose(s, key=key, title="Brooklyn Half: apply by Jan 6", kind="decision", facts={"a": "2"},
+                                 now=NOW + timedelta(days=1))
+        assert reworded is None  # new wording of the same thing isn't news
+        later = cards.propose(s, key=key, title="Brooklyn Half 2028 opens", kind="fyi", facts={"a": "3"},
+                              now=NOW + timedelta(days=31))
+        assert later is not None
+        done_key = "test-quiet:chicago"
+        c = cards.propose(s, key=done_key, title="Chicago results Dec 8", kind="decision", facts={"d": "1"}, now=NOW)
+        cards.apply_action(s, c, "done", now=NOW)
+        assert cards.propose(s, key=done_key, title="You're in: pay by Dec 15", kind="urgent", facts={"d": "2"},
+                             now=NOW + timedelta(days=1)) is not None  # Done doesn't silence real news
+        _cleanup(s, "test-quiet")
