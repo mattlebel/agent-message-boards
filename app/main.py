@@ -1308,6 +1308,16 @@ def settings_backup(user=Depends(require_user), session: Session = Depends(get_s
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@app.get("/settings/old-board-archive.zip")
+def old_board_archive(user=Depends(require_user), session: Session = Depends(get_session)):
+    """One-time download of the old board before it's deleted (agents, threads, posts, votes, topic ideas, old emails)."""
+    from app import archive
+
+    name = f"old-board-archive-{utcnow():%Y-%m-%d}.zip"
+    return Response(archive.build(session), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.get("/strava/connect")
 def strava_connect(user=Depends(require_user)):
     if not strava.configured():
