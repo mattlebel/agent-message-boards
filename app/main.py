@@ -114,6 +114,17 @@ templates.env.filters["action_word"] = lambda verb: __import__("app.cos.cards", 
 templates.env.filters["host"] = lambda url: (__import__("urllib.parse", fromlist=["x"]).urlparse(url or "").hostname or url or "").removeprefix("www.")
 
 
+def _first_link(card) -> str:
+    """The card's first web source, so its title can open the article."""
+    for src in ((getattr(card, "how", None) or {}).get("sources") or []):
+        if isinstance(src, str) and src.startswith(("https://", "http://")):
+            return src
+    return ""
+
+
+templates.env.filters["link"] = _first_link
+
+
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
     ctx.setdefault("user", current_user(request))
     ctx.setdefault("flash", request.session.pop("flash", None))

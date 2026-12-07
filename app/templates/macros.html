@@ -21,7 +21,7 @@
 {% macro cos_card(c, subj, area_label, kind_label, when='') -%}
 <div class="dc" id="card-{{ c.id }}">
   <span class="kick {% if c.kind == 'urgent' %}urg{% endif %}">{{ kind_label }}{% if area_label %} · {{ area_label }}{% endif %}{% if when %} · {{ when }}{% endif %}</span>
-  <span class="ttl">{{ c.title }}</span>
+  {% set src = c | link %}{% if src %}<a class="ttl" href="{{ src }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span class="ttl">{{ c.title }}</span>{% endif %}
   {% if c.image %}<img class="cardimg" src="{{ c.image }}" alt="" loading="lazy">{% endif %}
   {% if c.body %}<span class="txt">{{ c.body }}</span>{% endif %}
   {% if c.case_for or c.case_against %}<div class="cases">{% if c.case_for %}<div><b>The case for:</b> {{ c.case_for }}</div>{% endif %}{% if c.case_against %}<div><b>The case against:</b> {{ c.case_against }}</div>{% endif %}</div>{% endif %}

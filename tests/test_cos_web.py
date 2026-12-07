@@ -76,6 +76,9 @@ def test_buttons_return_to_their_tab():
         fid, did = f.id, d.id
     worth = client.get("/?tab=worth")
     assert 'name="back" value="/?tab=worth"' in worth.text  # every button on the tab carries it
+    assert '<a class="t" href="https://www.nyrr.org/x" target="_blank"' in worth.text  # the title opens the article
+    assert '<a class="ttl" href="https://www.instagram.com/p/x" target="_blank"' in client.get("/").text
+    assert '<span class="ttl">Chicago 2027 lottery' in client.get("/").text  # no source, no link
 
     r = client.post(f"/cards/{fid}/act", data={"verb": "done", "back": "/?tab=worth"})
     assert r.status_code == 303 and r.headers["location"] == "/?tab=worth"

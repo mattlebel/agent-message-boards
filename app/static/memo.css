@@ -106,6 +106,8 @@ h2 { font-size: 1.9rem; }
 .kick { font: 600 0.7rem/1.2 var(--m-body); letter-spacing: .09em; text-transform: uppercase; color: var(--m-muted); }
 .kick.urg { color: var(--m-urgent); }
 .ttl { font: 600 1.25rem/1.25 var(--m-head); letter-spacing: -0.005em; }
+a.ttl { color: var(--m-ink); text-decoration: none; }
+a.ttl:hover, .wk a.t:hover { text-decoration: underline; }
 .txt { font-size: 0.93rem; white-space: pre-line; }
 .take { font-size: 0.9rem; border-top: 1px solid var(--m-line); padding-top: 8px; }
 .take b { color: var(--m-accent); font-weight: 600; }

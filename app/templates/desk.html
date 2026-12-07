@@ -22,7 +22,7 @@
   {% for c in fyis %}
     {% set s = subjects[c.subject_id] %}
     <div class="wk">
-      <span><a class="t" href="#" onclick="return false">{{ c.title }}</a><small>{{ area_label(s.area) or 'Other' }}{% if c.how and c.how.sources %} · {{ c.how.sources[0] | host }}{% endif %}{% if c.body %} · {{ c.body | truncate(140) }}{% endif %}</small></span>
+      <span>{% set src = c | link %}{% if src %}<a class="t" href="{{ src }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span class="t">{{ c.title }}</span>{% endif %}<small>{{ area_label(s.area) or 'Other' }}{% if c.how and c.how.sources %} · {{ c.how.sources[0] | host }}{% endif %}{% if c.body %} · {{ c.body | truncate(140) }}{% endif %}</small></span>
       <span class="brow" style="gap:14px"><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="done"><input type="hidden" name="back" value="{{ here }}"><button type="submit">Done</button></form>{{ dots(c, [("dismiss", "Dismiss", "Not interested. Won't count as done."), ("less", "Less like this", "Teaches me to skip similar ones.")]) }}</span>
     </div>
   {% endfor %}
