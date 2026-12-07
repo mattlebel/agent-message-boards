@@ -130,6 +130,48 @@ def test_dismiss_is_not_done():
         _wipe(s)
 
 
+def test_desk_buttons_in_place():
+    """The Desk's script gets JSON instead of a reload; More like this asks why in a box."""
+    from app.cos import leader
+
+    init_db()
+    client = TestClient(app, follow_redirects=False)
+    fetch = {"X-Requested-With": "fetch"}
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        uid, did, fid = u.id, d.id, f.id
+    worth = client.get("/?tab=worth").text
+    assert "Good. More like this" in worth and 'id="why"' in worth and 'data-n="worth"' in worth
+    assert "Good. More like this" in client.get("/").text  # in the ⋯ menu on full cards too
+
+    r = client.post(f"/cards/{did}/act", data={"verb": "done"}, headers=fetch)
+    j = r.json()
+    assert r.status_code == 200 and j["message"] == "Done." and j["undo"] and not j["ask"]
+    assert j["counts"] == {"open": 1, "worth": 1, "snoozed": 0}
+    j = client.post(f"/cards/{did}/act", data={"verb": "undo"}, headers=fetch).json()
+    assert not j["undo"] and j["counts"]["open"] == 2
+
+    j = client.post(f"/cards/{fid}/act", data={"verb": "good"}, headers=fetch).json()
+    assert j["ask"] and j["reasons"] == cards.LIKE_REASONS and j["message"] == "Noted. More like this."
+    assert j["title"].startswith("Brooklyn Half") and j["counts"]["worth"] == 0
+    assert client.post(f"/cards/{fid}/reason", data={"reason": "This topic"}).json()["message"].startswith("Thanks")
+    j = client.post(f"/cards/{uid}/act", data={"verb": "mute"}, headers=fetch).json()
+    assert j["ask"] and j["reasons"] == ["Already have them", "Not my thing"]  # the leader's guesses for that card
+    with session_scope() as s:
+        assert "More like this: Brooklyn Half 2027: the drawing is Jan 13 [nyrr.org] (This topic)" in cards.rules_text(s)
+        assert "[liked]: Brooklyn Half" in leader.subjects_context(s)
+    assert "Brooklyn Half" in client.get("/?tab=done").text  # it counts as done
+
+    # without the script: the same "why" page an email opens, with the More like this chips
+    client.post(f"/cards/{fid}/act", data={"verb": "undo"})
+    r = client.post(f"/cards/{fid}/act", data={"verb": "good", "back": "/?tab=worth"})
+    page = client.get(r.headers["location"]).text
+    assert "Noted. More like this." in page and "This source" in page
+    with session_scope() as s:
+        _wipe(s)
+
+
 def test_email_button_page_needs_a_post():
     init_db()
     client = TestClient(app)

@@ -294,7 +294,7 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     if len(dates) < 2:  # a quiet week: show the next few further out
         dates = (dates + [d for d in _dates(session, 60) if d not in dates])[:4]
     done_today = session.scalar(select(func.count(Card.id)).where(
-        Card.status == "acted", Card.action_taken == "done", Card.acted_at >= now - timedelta(hours=24))) or 0
+        Card.status == "acted", Card.action_taken.in_(["done", "good"]), Card.acted_at >= now - timedelta(hours=24))) or 0
 
     n_dec = len(new) + len(older)
     dec = f"{n_dec} decision{'s' if n_dec != 1 else ''}"
@@ -528,7 +528,7 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     now = utcnow()
     week = now - timedelta(days=7)
     done = list(session.scalars(select(Card).where(Card.status == "acted", Card.acted_at >= week,
-                                                   Card.action_taken.in_(["done", "mute", "less"])).order_by(Card.acted_at)))
+                                                   Card.action_taken.in_(["done", "good", "mute", "less"])).order_by(Card.acted_at)))
     still = list(session.scalars(select(Card).where(Card.status == "open", Card.kind.in_(["urgent", "decision"]))
                                  .order_by(Card.created_at)))[:5]
     worth = list(session.scalars(select(Card).where(Card.status == "open", Card.kind == "fyi", Card.created_at >= week)

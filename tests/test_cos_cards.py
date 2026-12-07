@@ -108,3 +108,28 @@ def test_dismissed_stays_quiet_for_a_month():
         assert cards.propose(s, key=done_key, title="You're in: pay by Dec 15", kind="urgent", facts={"d": "2"},
                              now=NOW + timedelta(days=1)) is not None  # Done doesn't silence real news
         _cleanup(s, "test-quiet")
+
+
+def test_more_like_this_and_why_survive_across_requests():
+    """Each tap is its own request: the rule link must be saved, so a "why" edits it and Undo turns it off."""
+    init_db()
+    for verb, prefix in (("good", "More like this"), ("less", "Less like this")):
+        with session_scope() as s:
+            card = cards.propose(s, key=f"test-like:{verb}", title=f"test-Under Canvas joins Hyatt ({verb})", kind="fyi",
+                                 area="travel", how={"sources": ["https://www.onemileatatime.com/news/x"]}, now=NOW)
+            cards.apply_action(s, card, verb, now=NOW)
+            cid = card.id
+        with session_scope() as s:
+            card = s.get(Card, cid)
+            assert card.status == "acted" and s.get(Subject, card.subject_id).state == "done"
+            assert card.undo.get("instruction_id")
+            cards.record_reason(s, card, "This source")
+        with session_scope() as s:
+            rules = list(s.scalars(select(Instruction).where(Instruction.from_card_id == cid)))
+            assert len(rules) == 1 and rules[0].active  # the why edited the rule; no second copy
+            assert rules[0].text == f"{prefix}: test-Under Canvas joins Hyatt ({verb}) [onemileatatime.com] (This source)"
+            cards.apply_action(s, s.get(Card, cid), "undo", now=NOW)
+        with session_scope() as s:
+            assert not s.scalar(select(Instruction).where(Instruction.from_card_id == cid)).active
+            assert s.get(Card, cid).status == "open"
+            _cleanup(s, "test-like")

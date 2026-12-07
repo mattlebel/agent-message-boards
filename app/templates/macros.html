@@ -33,7 +33,7 @@
       <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>
       {% endfor %}
     </div>
-    {{ dots(c, [("dismiss", "Dismiss", "Not interested. Won't count as done.")]) }}
+    {{ dots(c, [("good", "Good. More like this", "Counts as done. Teaches me to find more."), ("dismiss", "Dismiss", "Not interested. Won't count as done.")]) }}
     {% elif c.status == 'acted' %}
     <form method="post" action="/cards/{{ c.id }}/act" class="brow"><input type="hidden" name="verb" value="undo"><input type="hidden" name="back" value="{{ here }}"><span class="muted" style="font-size:.85rem">{{ c.action_taken | action_word }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span><button class="linkbtn" type="submit">Undo</button></form>
     {% endif %}

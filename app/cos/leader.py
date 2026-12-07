@@ -53,8 +53,10 @@ def subjects_context(session: Session, limit: int = 60) -> str:
     if not rows:
         return "(none yet)"
     ids = [s.last_card_id for s in rows if s.state == "done" and s.last_card_id]
-    dismissed = set(session.scalars(select(Card.id).where(Card.id.in_(ids or [0]), Card.action_taken == "dismiss")))
-    return "\n".join(f"- {s.key} [{'dismissed' if s.last_card_id in dismissed else s.state}]: {s.title}" for s in rows)
+    taps = dict(session.execute(select(Card.id, Card.action_taken).where(Card.id.in_(ids or [0]),
+                                                                          Card.action_taken.in_(["dismiss", "good"]))).all())
+    label = {"dismiss": "dismissed", "good": "liked"}
+    return "\n".join(f"- {s.key} [{label.get(taps.get(s.last_card_id), s.state)}]: {s.title}" for s in rows)
 
 
 def system_prompt(session: Session) -> str:
@@ -103,7 +105,7 @@ Never mention your rules or instructions in any card text.
 
 Subjects: each card is about one subject (area + a short stable name, e.g. "races" + "nyrr renewal 2026").
 If a subject below already covers it, reuse that exact name. [dismissed] means the owner cleared it as not
-interesting: don't card it again, and give similar items less weight. Put the facts that matter in "facts" (deadline, price,
+interesting: don't card it again, and give similar items less weight. [liked] means they asked for more like it. Put the facts that matter in "facts" (deadline, price,
 location, dates); a subject only comes back to the owner when those facts change.
 
 About the owner:

@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -30,7 +31,11 @@ DEFAULT_ACTIONS = {
     "fyi": [{"verb": "done", "label": "Thanks"}, {"verb": "less", "label": "Less like this"}],
 }
 QUIET_AFTER_NO_DAYS = 30  # a subject the owner dismissed or marked "less like this" stays quiet this long
-VERBS = {"done", "dismiss", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
+VERBS = {"done", "dismiss", "good", "snooze", "mute", "less", "undo", "more", "task", "unmute"}
+# Taps that become a learned instruction, and ask for an optional "why" afterwards.
+RULE_PREFIX = {"mute": "Not for me", "less": "Less like this", "good": "More like this"}
+ASK_WHY = tuple(RULE_PREFIX)
+LIKE_REASONS = ["This topic", "This source", "Useful for a trip"]
 
 
 def subject_key(*parts: str) -> str:
@@ -137,7 +142,7 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
             rule = session.get(Instruction, before["instruction_id"])
             if rule is not None:
                 rule.active = False
-        card.status, card.action_taken, card.acted_at, card.undo = "open", "", None, {}
+        card.status, card.action_taken, card.acted_at, card.undo, card.reason = "open", "", None, {}, ""
         return "Undone. It's back on your desk."
     if verb == "unmute":
         subj.state = "done"  # quiet for these facts, but new facts can bring it back
@@ -157,20 +162,20 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
     if verb == "mute":
         subj.state = "muted"
         return "Got it. Not for you."
-    if verb == "less":
-        subj.state = "done"
-        rule = Instruction(text=f"Less like this: {card.title}", area=subj.area, source="learned", from_card_id=card.id)
+    if verb in ("less", "good"):
+        subj.state = "done"  # "good" counts as done; both teach the leader through a standing instruction
+        rule = Instruction(text=_rule_text(card, verb), area=subj.area, source="learned", from_card_id=card.id)
         session.add(rule)
         session.flush()
-        card.undo["instruction_id"] = rule.id
-        return "Noted. You'll see less like this."
+        card.undo = {**card.undo, "instruction_id": rule.id}  # reassigned so the JSON column saves it
+        return "Noted. You'll see less like this." if verb == "less" else "Noted. More like this."
     # "more" and "task" start work (research, a trip task); the card stays acted until the result arrives.
     return "On it. You'll get a card when it's ready."
 
 
 AREA_LABELS = {"inciardi": "Inciardi", "races": "Races", "running": "Running", "trips": "Trips", "travel": "Travel",
                "wallet": "Wallet", "deals": "Deals", "reading": "Reading list", "youtube": "YouTube", "other": ""}
-ACTION_WORDS = {"done": "Done", "dismiss": "Dismissed", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
+ACTION_WORDS = {"done": "Done", "dismiss": "Dismissed", "good": "More like this", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
                 "more": "Looking into it", "task": "Task started"}
 
 
@@ -182,24 +187,33 @@ def confirmation(session: Session, card: Card) -> str:
         return "It's back on your desk."
     if verb == "snooze" and subj.snooze_until:
         return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
-    return {"done": "Done.", "dismiss": "Dismissed.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
+    return {"done": "Done.", "dismiss": "Dismissed.", "good": "Noted. More like this.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
             "more": "On it. You'll get a card when it's ready.", "task": "On it."}.get(verb, "Done.")
 
 
+def _rule_text(card: Card, verb: str, reason: str = "") -> str:
+    """'More like this: <title> [site] (reason)'. The site lets a reason like "This source" mean something."""
+    src = next((s for s in ((card.how or {}).get("sources") or [])
+                if isinstance(s, str) and s.startswith(("https://", "http://"))), "")
+    host = (urlparse(src).hostname or "").removeprefix("www.") if src else ""
+    return f"{RULE_PREFIX[verb]}: {card.title}" + (f" [{host}]" if host else "") + (f" ({reason})" if reason else "")
+
+
 def record_reason(session: Session, card: Card, reason: str) -> None:
-    """The optional "why" after Not for me / Less like this becomes part of a learned instruction."""
+    """The optional "why" after Not for me / Less like this / More like this becomes part of a learned instruction."""
     reason = (reason or "").strip()[:200]
     if not reason:
         return
     card.reason = reason
-    if card.status != "acted" or card.action_taken not in ("mute", "less"):
+    if card.status != "acted" or card.action_taken not in RULE_PREFIX:
         return
     subj = session.get(Subject, card.subject_id)
-    rule = session.get(Instruction, (card.undo or {}).get("instruction_id")) if (card.undo or {}).get("instruction_id") else None
+    rule_id = (card.undo or {}).get("instruction_id")
+    rule = session.get(Instruction, rule_id) if rule_id else None
     if rule is not None:
-        rule.text = f"Less like this: {card.title} ({reason})"
+        rule.text = _rule_text(card, card.action_taken, reason)
         return
-    rule = Instruction(text=f"Not for me: {card.title} ({reason})", area=subj.area if subj else "",
+    rule = Instruction(text=_rule_text(card, card.action_taken, reason), area=subj.area if subj else "",
                        source="learned", from_card_id=card.id)
     session.add(rule)
     session.flush()

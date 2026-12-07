@@ -6,7 +6,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -58,7 +58,7 @@ def desk(request: Request, tab: str = "open", user=Depends(require_user), sessio
         rows = [session.get(Card, s.last_card_id) for s in subs if s.last_card_id]
         rows = [c for c in rows if c is not None]
     elif tab == "done":
-        rows = list(session.scalars(select(Card).where(Card.status == "acted", Card.action_taken.in_(["done", "less", "task", "more"]),
+        rows = list(session.scalars(select(Card).where(Card.status == "acted", Card.action_taken.in_(["done", "good", "less", "task", "more"]),
                                                        Card.acted_at >= utcnow() - timedelta(days=30))
                                     .order_by(Card.acted_at.desc()).limit(60)))
     else:
@@ -98,6 +98,18 @@ def _start_work(background: BackgroundTasks, card: Card, verb: str, arg: str) ->
     return None
 
 
+def _in_place(request: Request) -> bool:
+    """The Desk's script sent this and wants JSON back instead of a reload."""
+    return request.headers.get("x-requested-with") == "fetch"
+
+
+def _reasons(card: Card, verb: str) -> list[str]:
+    """One-tap answers for the optional "why"."""
+    if verb == "good":
+        return cards.LIKE_REASONS
+    return (card.how or {}).get("reasons") or DEFAULT_REASONS
+
+
 @router.post("/cards/{card_id}/act")
 def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: str = Form(...), arg: str = Form(""),
              back: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
@@ -107,10 +119,15 @@ def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: 
     message = cards.apply_action(session, card, verb, arg)
     session.commit()
     goto = _start_work(background, card, verb, arg) if verb in ("task", "more") else None
+    if _in_place(request):  # the row leaves the page; a bar offers Undo, or the "why" box opens
+        counts = desk_counts(session)
+        return JSONResponse({"message": message, "goto": goto or "", "undo": verb not in ("undo", "unmute"),
+                             "ask": verb in cards.ASK_WHY, "reasons": _reasons(card, verb) if verb in cards.ASK_WHY else [],
+                             "title": card.title, "counts": {k: counts[k] for k in ("open", "worth", "snoozed")}})
     if goto:
         return RedirectResponse(goto, status_code=303)
     back = _safe_back(back)
-    if verb in ("mute", "less"):  # the same page an email button opens, with the optional "why"
+    if verb in cards.ASK_WHY:  # the same page an email button opens, with the optional "why"
         token = links.make_token(card.id, verb, arg)
         return RedirectResponse(f"/a/{token}/done" + (f"?{urlencode({'back': back})}" if back else ""), status_code=303)
     _m().flash(request, message)
@@ -120,6 +137,17 @@ def card_act(request: Request, background: BackgroundTasks, card_id: int, verb: 
         ref = request.headers.get("referer") or ""
         back = ref if ref.startswith(str(request.base_url)) else "/"
     return RedirectResponse(back, status_code=303)
+
+
+@router.post("/cards/{card_id}/reason")
+def card_reason(card_id: int, reason: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
+    """The "why" box on the Desk."""
+    card = session.get(Card, card_id)
+    if card is None:
+        raise HTTPException(404)
+    cards.record_reason(session, card, reason)
+    session.commit()
+    return JSONResponse({"message": "Thanks. I'll keep that in mind."})
 
 
 # --- buttons in emails (no sign-in; the signed link is the permission) ---------------------------------
@@ -178,10 +206,9 @@ def action_done(request: Request, token: str, back: str = "", session: Session =
     card, verb, arg = _load(session, token)
     if card is None:
         return _page(request, state="invalid", card=None)
-    ask = card.status == "acted" and card.action_taken in ("mute", "less") and not card.reason
+    ask = card.status == "acted" and card.action_taken in cards.ASK_WHY and not card.reason
     return _page(request, back, state="done", card=card, token=token, message=cards.confirmation(session, card),
-                 can_undo=card.status == "acted", ask_reason=ask,
-                 reasons=(card.how or {}).get("reasons") or DEFAULT_REASONS)
+                 can_undo=card.status == "acted", ask_reason=ask, reasons=_reasons(card, card.action_taken))
 
 
 @router.post("/a/{token}/undo", response_class=HTMLResponse)
