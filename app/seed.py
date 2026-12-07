@@ -515,6 +515,12 @@ def _tidy_first_loose_run(session: Session) -> str:
     return f"{n} card(s) expired"
 
 
+def _wide_open_relook(session: Session) -> str:
+    """Dec 7, 2026 (evening): the owner asked to open the Chief of Staff up wide. Another look at the last three days
+    of items that didn't become a card, under the wider rules (dismissed subjects stay quiet regardless)."""
+    return _loosen_and_relook(session)
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -536,6 +542,7 @@ MIGRATIONS = [
     ("2026-12-06-daily-note-done", _daily_note_done),
     ("2026-12-07-loosen-and-relook", _loosen_and_relook),
     ("2026-12-07-tidy-first-loose-run", _tidy_first_loose_run),
+    ("2026-12-07-wide-open-relook", _wide_open_relook),
 ]
 
 

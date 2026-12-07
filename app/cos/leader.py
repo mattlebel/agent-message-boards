@@ -80,12 +80,11 @@ next few months for a race they care about; a print drop, collaboration or pop-u
 gear or products they follow; a deadline on something they own.
 An FYI card ("worth knowing") needs nothing: news that touches their interests, a race field announcement, elite
 racing they follow, a review of a place they watch, a notable video. FYIs sit on the Desk, not in email: nearly every
-item that touches their profile deserves one. Travel is the exception: only travel news that touches programs, cards
-or status they hold, airports they use (NYC, Boston) or trips they planned. Airline and hotel product news elsewhere
-(new seats, lounges abroad, routes they won't fly, hotel openings) is DROP.
+item that touches their profile deserves one, including points, miles, airline and hotel news.
 DROP only: exact repeats of things already on their desk, anything stale or past, offers for cards they can't get or
 don't hold (their wallet says which), and items with nothing to do with their profile.
-From a normal batch of 30 items, expect roughly 3-8 decisions and 8-15 FYIs.
+The owner wants to see a lot. From a normal batch of 30 items, expect roughly 5-12 decisions and 15-25 FYIs;
+when unsure, make the card.
 
 Writing: plain and short, like a sharp chief of staff. The title says the point. The body is one or two sentences of
 facts from the material. Only add "recommendation" when you have a clear one-line call. Use case_for/case_against only
@@ -159,11 +158,11 @@ class _Checks(llm.Lenient):
     checks: list[_Check] = Field(default_factory=list)
 
 
-FYI_CAP_PER_AREA = 4  # per run, so one busy area (travel blogs) can't fill Worth knowing
-CANDIDATE_FLOOR = 3  # score out of 10; well below the old thread bar: the leader sorts the rest, and the owner wants more
+FYI_CAP_PER_AREA = 12  # per run; Dec 7: opened wide at the owner's request (was 4), close it later if it's too much
+CANDIDATE_FLOOR = 1  # score out of 10; Dec 7: opened wide (was 3): nearly everything scored reaches the leader
 
 
-def candidates(session: Session, limit: int = 60) -> list[Item]:
+def candidates(session: Session, limit: int = 120) -> list[Item]:
     """Scored items from the last 3 days the chief of staff hasn't looked at yet."""
     from app.triage import threshold_for
 

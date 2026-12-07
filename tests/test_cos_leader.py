@@ -175,8 +175,9 @@ def test_fyi_cap_and_less_label(monkeypatch):
             return SimpleNamespace(parsed=leader._Checks())
 
         monkeypatch.setattr(llm, "generate", fake_generate)
+        monkeypatch.setattr(leader, "FYI_CAP_PER_AREA", 4)
         made = leader.item_cards(s)
-        assert sum(1 for c in made if c.kind == "fyi") == leader.FYI_CAP_PER_AREA  # travel can't flood Worth knowing
+        assert sum(1 for c in made if c.kind == "fyi") == 4  # travel can't flood Worth knowing
         offer = next(c for c in made if c.kind == "decision")
         assert [a["verb"] for a in offer.actions][-1] == "less"  # "Less like this" teaches, it doesn't mute
         for it in items:
