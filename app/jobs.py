@@ -123,6 +123,13 @@ def cycle(session: Session) -> str:
     )
 
 
+def cos_morning(session: Session) -> str:
+    from app.cos import emails as cos_emails
+
+    nl = cos_emails.morning(session)
+    return f"morning scan sent ({nl.id}): {nl.subject}" if nl else "nothing new overnight; no morning email"
+
+
 def cos_daily(session: Session) -> str:
     from app.cos import emails as cos_emails
 
@@ -243,6 +250,11 @@ def tick(now: datetime | None = None) -> None:
             # Build up to 20 minutes early and let Resend deliver on the minute.
             if deliver - timedelta(minutes=20) <= now < deliver + timedelta(hours=3):
                 run_job("newsletter", send_daily, slot, deliver, key=f"newsletter:{day}:{slot}")
+
+        if live:
+            morning_at = _at(now, sched["newsletter_am"])
+            if morning_at <= now < morning_at + timedelta(hours=3):
+                run_job("cos_morning", cos_morning, key=f"cos-morning:{day}")
 
         if live and now.weekday() != int(sched["weekly_weekday"]):  # Sunday has the weekly 1:1 instead
             daily_at = _at(now, sched["newsletter_pm"])

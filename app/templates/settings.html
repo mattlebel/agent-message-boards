@@ -97,7 +97,7 @@
 </table>
 
 <h4 id="cos">Chief of Staff</h4>
-<p class="small">Shadow mode makes cards for the Desk without emailing them. Live sends the urgent emails, the daily 1:1 (7pm, Monday to Saturday) and the Sunday weekly 1:1, and stops the old board, newsletter and alerts.</p>
+<p class="small">Shadow mode makes cards for the Desk without emailing them. Live sends the urgent emails, the morning scan (6am, when anything is new), the daily 1:1 (7pm, Monday to Saturday) and the Sunday weekly 1:1, and stops the old board, newsletter and alerts.</p>
 <form method="post" action="/cos/mode" class="btn-row">
   <select id="cos-mode" name="mode" aria-label="Chief of Staff mode" style="width:auto;margin:0">
     {% for m, label in [('off', 'Off'), ('shadow', 'Shadow (Desk only)'), ('live', 'Live (emails)')] %}<option value="{{ m }}" {% if cos_mode == m %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -106,6 +106,7 @@
 </form>
 <div class="btn-row" style="margin-top:8px">
   <form method="post" action="/cos/preview/urgent"><button class="secondary outline" type="submit">Email me a preview: urgent card</button></form>
+  <form method="post" action="/cos/preview/morning"><button class="secondary outline" type="submit">Preview: morning scan</button></form>
   <form method="post" action="/cos/preview/daily"><button class="secondary outline" type="submit">Preview: daily 1:1</button></form>
   <form method="post" action="/cos/preview/weekly"><button class="secondary outline" type="submit">Preview: weekly 1:1</button></form>
 </div>

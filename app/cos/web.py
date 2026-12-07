@@ -261,6 +261,8 @@ def cos_preview(request: Request, which: str, user=Depends(require_user), sessio
 
     if which == "daily":
         made = emails.daily(session, send=False)
+    elif which == "morning":
+        made = emails.morning(session, send=False)
     elif which == "weekly":
         made = emails.weekly(session, send=False)
     else:

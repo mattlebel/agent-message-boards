@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html as h
 import re
+from urllib.parse import urlparse
 from datetime import date, datetime, timedelta
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -335,6 +336,62 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
         idea.shown_in = nl.id
         session.commit()
     return nl
+
+
+# --- 6am morning scan ---------------------------------------------------------------------------------------
+
+
+MORNING_LIST_MAX = 25
+
+
+def _fyi_row(card: Card, area: str) -> str:
+    src = ((card.how or {}).get("sources") or [""])[0]
+    host = urlparse(src).netloc.removeprefix("www.") if src.startswith("http") else ""
+    title = (f'<a href="{_esc(src)}" style="color:{INK};text-decoration:none">{_esc(card.title)}</a>' if host
+             else _esc(card.title))
+    meta = " · ".join(x for x in (area, host) if x)
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid {LINE}">'
+            f'<tr><td style="padding:10px 10px 10px 0;vertical-align:top">'
+            f'<div style="font:600 16px/1.3 {SERIF};color:{INK}">{title}</div>'
+            + (f'<div style="font:400 12.5px/1.4 {SANS};color:{MUTED};margin-top:2px">{_esc(meta)}</div>' if meta else "")
+            + f'</td><td align="right" style="padding:10px 0;vertical-align:top;white-space:nowrap">'
+            f'<a href="{_esc(links.action_url(card.id, "dismiss"))}" style="font:400 12.5px/1.4 {SANS};color:{MUTED};'
+            f'text-decoration:underline">Dismiss</a></td></tr></table>')
+
+
+def morning(session: Session, send: bool = True) -> Newsletter | tuple[str, str] | None:
+    """The 6am morning scan: decisions as cards, then every new Worth knowing card as a line. Nothing new, no email."""
+    decisions = pending_decisions(session)
+    fyis = list(session.scalars(select(Card).where(Card.status == "open", Card.kind == "fyi", Card.sent_at.is_(None),
+                                                   Card.created_at >= utcnow() - timedelta(days=3))
+                                .order_by(Card.created_at.desc())))
+    if not decisions and not fyis:
+        return None
+    parts = []
+    if decisions:
+        parts.append(f"{len(decisions)} decision{'s' if len(decisions) != 1 else ''}")
+    if fyis:
+        parts.append(f"{len(fyis)} thing{'s' if len(fyis) != 1 else ''} worth knowing")
+    sub = ", ".join(parts) + "."
+    body = _title(f"Good morning · {datetime.now(config.TZ):%a %b %-d}", 26) + _p(sub, 14, MUTED)
+    if decisions:
+        body += _section("Decisions") + "".join(card_html(session, c, stacked=False) for c in decisions)
+    if fyis:
+        shown = fyis[:MORNING_LIST_MAX]
+        rows = "".join(_fyi_row(c, cards.AREA_LABELS.get((session.get(Subject, c.subject_id) or Subject()).area or "", ""))
+                       for c in shown)
+        more = len(fyis) - len(shown)
+        if more:
+            rows += _p(f"…and {more} more on the Desk.", 13, MUTED)
+        body += _section("Worth knowing") + _box(rows)
+    footer = _desk_link(None, "Open the Desk") + " · Reply to tell me anything."
+    subject = f"Good morning: {sub[:-1]}"
+    html = _wrap(subject, body, footer, "; ".join(c.title for c in (decisions + fyis)[:3])[:110])
+    if not send:
+        return subject, html
+    text = "\n".join([c.title for c in decisions] + [c.title for c in fyis])
+    return _send(session, "cos_morning", f"cos-morning:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
+                 decisions + fyis)
 
 
 # --- Sunday weekly 1:1 --------------------------------------------------------------------------------------

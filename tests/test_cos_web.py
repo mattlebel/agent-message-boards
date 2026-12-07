@@ -206,6 +206,23 @@ def test_daily_one_on_one(monkeypatch):
         _wipe(s)
 
 
+def test_morning_scan(monkeypatch):
+    init_db()
+    sent = []
+    monkeypatch.setattr(emailer, "send", lambda to, subject, html, text="", scheduled_at="", **kw: sent.append((subject, html)) or "id")
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        nl = emails.morning(s)
+        subject, html = sent[-1]
+        assert subject == "Good morning: 1 decision, 1 thing worth knowing" and nl.kind == "cos_morning"
+        assert "Chicago 2027" in html and "Brooklyn Half 2027" in html and "nyrr.org" in html
+        assert html.count("Dismiss") == 1 and "/a/" in html
+        assert d.sent_at is not None and f.sent_at is not None
+        assert emails.morning(s) is None  # nothing new since: no email
+        _wipe(s)
+
+
 def test_weekly_answers():
     init_db()
     client = TestClient(app)
@@ -234,6 +251,7 @@ def test_live_mode_schedule(monkeypatch):
     monkeypatch.setattr(jobs, "cycle", lambda s: calls.append("cycle") or "ok")
     monkeypatch.setattr(jobs, "send_daily", lambda s, slot, at=None: calls.append(f"nl:{slot}") or "ok")
     monkeypatch.setattr(jobs, "cos_daily", lambda s: calls.append("cos_daily") or "ok")
+    monkeypatch.setattr(jobs, "cos_morning", lambda s: calls.append("cos_morning") or "ok")
     monkeypatch.setattr(jobs, "cos_weekly", lambda s: calls.append("cos_weekly") or "ok")
     monkeypatch.setattr(jobs, "weekly", lambda s: calls.append("weekly") or "ok")
     monkeypatch.setattr(jobs, "run_hot_quietly", lambda: None)
@@ -249,6 +267,8 @@ def test_live_mode_schedule(monkeypatch):
     assert "cos_weekly" in calls and "cos_daily" not in calls and "weekly" not in calls and "nl:pm" not in calls
     jobs.tick(datetime(2026, 12, 7, 19, 5, tzinfo=tz))  # Monday 7pm: the daily 1:1, not the newsletter
     assert "cos_daily" in calls and "nl:pm" not in calls
+    jobs.tick(datetime(2026, 12, 8, 6, 5, tzinfo=tz))  # Tuesday 6am: the morning scan, not the old AM newsletter
+    assert "cos_morning" in calls and "nl:am" not in calls
     with session_scope() as s:
         settings_store.set(s, "cos_mode", "shadow")
         for r in s.scalars(select(JobRun)):
