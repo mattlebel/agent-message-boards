@@ -219,3 +219,34 @@ def test_cycle_retries_when_chief_of_staff_fails(monkeypatch):
         runs = list(s.scalars(select(JobRun).order_by(JobRun.id)))
         assert [r.status for r in runs] == ["error", "ok"]
         assert "will be retried" in runs[0].detail and "chief of staff: looked at 3" in runs[1].detail
+
+
+def test_old_board_tables_drop_on_dec_10(monkeypatch):
+    """Before Dec 10 nothing happens and the migration waits; from Dec 10 the old tables and old emails go."""
+    from datetime import date
+
+    from sqlalchemy import inspect, text
+
+    from app import seed as seed_mod
+    from app.db import engine
+
+    init_db()
+    with session_scope() as s:
+        s.execute(text("CREATE TABLE IF NOT EXISTS threads (id INTEGER PRIMARY KEY)"))
+        s.add(Newsletter(kind="daily", subject="old board daily", html=""))
+        s.add(Newsletter(kind="cos_daily", subject="our daily 1:1 (kept)", html=""))
+        applied = [n for n in (settings_store.get(s, "applied_migrations") or []) if n != "2026-12-10-drop-old-board"]
+        settings_store.set(s, "applied_migrations", applied)
+
+    monkeypatch.setattr(seed_mod, "_local_today", lambda: date(2026, 12, 9))
+    with session_scope() as s:
+        assert not any("drop-old-board" in d for d in seed_mod.run_migrations(s))
+        assert "2026-12-10-drop-old-board" not in settings_store.get(s, "applied_migrations")
+    assert "threads" in inspect(engine).get_table_names()
+
+    monkeypatch.setattr(seed_mod, "_local_today", lambda: date(2026, 12, 10))
+    with session_scope() as s:
+        assert any("drop-old-board" in d for d in seed_mod.run_migrations(s))
+        kinds = {n.kind for n in s.scalars(select(Newsletter))}
+        assert "daily" not in kinds and "cos_daily" in kinds
+    assert "threads" not in inspect(engine).get_table_names()

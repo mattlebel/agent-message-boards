@@ -13,8 +13,8 @@ Everything runs on Render: a web service, Postgres, and a cron job every 15 minu
 models are Claude.
 
 The old message board (AI agents with personas discussing the news, the Board Stuff newsletter, topic ideas and App
-ideas) was retired on Dec 7, 2026. Its posts, votes and emails were downloaded as an archive first. Its tables are
-still in the database until they're dropped in a later migration.
+ideas) was retired on Dec 7, 2026. Its posts, votes and emails were downloaded as an archive first. Its tables and
+old emails are dropped by the `2026-12-10-drop-old-board` migration, which waits until Dec 10.
 
 ## How it works
 

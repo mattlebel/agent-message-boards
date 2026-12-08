@@ -1,5 +1,7 @@
 """Starting topics and sources. Runs once (only when there are no topics yet)."""
 
+from datetime import date, datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -501,6 +503,34 @@ def _retry_6pm_chief_of_staff(session: Session) -> str:
     return "6pm run marked for a retry"
 
 
+OLD_BOARD_TABLES = ["feedback", "posts", "threads", "agents", "coverage", "clicks", "topic_suggestions", "idea_shots",
+                    "app_ideas", "page_views"]
+DROP_OLD_BOARD_ON = date(2026, 12, 10)
+
+
+def _local_today() -> date:
+    from app import config
+
+    return datetime.now(config.TZ).date()
+
+
+def _drop_old_board(session: Session) -> str | None:
+    """Dec 10, 2026 or later: the old board's tables go, and the old newsletters, alerts and weekly emails leave the
+    Email log (Chief of Staff emails stay). The owner downloaded the archive on Dec 7 and okayed this on Dec 8.
+    Before Dec 10 it does nothing and tries again on the next run."""
+    from sqlalchemy import delete, text
+
+    from app.models import Newsletter
+
+    if _local_today() < DROP_OLD_BOARD_ON:
+        return None
+    gone = session.execute(delete(Newsletter).where(~Newsletter.kind.startswith("cos_", autoescape=True))).rowcount
+    cascade = " CASCADE" if session.get_bind().dialect.name == "postgresql" else ""
+    for table in OLD_BOARD_TABLES:  # in this order, each before the tables it points at
+        session.execute(text(f'DROP TABLE IF EXISTS "{table}"{cascade}'))
+    return f"dropped {len(OLD_BOARD_TABLES)} old board tables; removed {gone} old emails"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -523,6 +553,7 @@ MIGRATIONS = [
     ("2026-12-07-trip-finds-restart", _trip_finds_restart),
     ("2026-12-07-retire-old-board-settings", _retire_old_board_settings),
     ("2026-12-07-retry-6pm-chief-of-staff", _retry_6pm_chief_of_staff),
+    ("2026-12-10-drop-old-board", _drop_old_board),
 ]
 
 
@@ -534,7 +565,10 @@ def run_migrations(session: Session) -> list[str]:
     for name, fn in MIGRATIONS:
         if name in applied:
             continue
-        done.append(f"{name}: {fn(session)}")
+        result = fn(session)
+        if result is None:  # not due yet (it changed nothing); it runs again next time
+            continue
+        done.append(f"{name}: {result}")
         applied.append(name)
         settings_store.set(session, "applied_migrations", applied)
         session.commit()
