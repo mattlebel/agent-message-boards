@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -160,6 +161,34 @@ def extract_json(text: str) -> Any:
 
 # Structured-output errors that mean "ask for plain JSON instead", not "this request is wrong".
 STRUCTURED_FALLBACK_ERRORS = ("too complex", "grammar compilation")
+# Reply formats the API turned down once ("Schema is too complex"). Later calls with the same format go straight to
+# plain JSON instead of making a request that fails first. Keyed by the format's name and shape, so changing the
+# format tries structured outputs again.
+PLAIN_JSON_SETTING = "plain_json_schemas"
+
+
+def _schema_key(schema: Type[BaseModel]) -> str:
+    shape = json.dumps(schema.model_json_schema(), sort_keys=True, default=str)
+    return f"{schema.__name__}:{hashlib.sha256(shape.encode()).hexdigest()[:12]}"
+
+
+def _plain_json_only(schema: Type[BaseModel]) -> bool:
+    try:
+        with SessionLocal() as s:
+            return _schema_key(schema) in (settings_store.get(s, PLAIN_JSON_SETTING) or [])
+    except Exception:
+        return False
+
+
+def _remember_plain_json(schema: Type[BaseModel]) -> None:
+    key = _schema_key(schema)
+    try:
+        with SessionLocal() as s:
+            keys = [k for k in (settings_store.get(s, PLAIN_JSON_SETTING) or []) if not k.startswith(f"{schema.__name__}:")]
+            settings_store.set(s, PLAIN_JSON_SETTING, keys + [key])  # an older shape of the same format is dropped
+            s.commit()
+    except Exception:
+        log.exception("couldn't remember that %s needs plain JSON", schema.__name__)
 
 
 def generate(
@@ -231,7 +260,7 @@ def generate(
 
     messages_api = client().beta.messages
     try:
-        if schema is not None and not tools:
+        if schema is not None and not tools and not _plain_json_only(schema):
             try:
                 resp = messages_api.parse(output_format=schema, **kwargs)
                 total_cost = cost_of(model, resp.usage)
@@ -242,7 +271,8 @@ def generate(
                 # the shape, and the parsing below (with a repair pass) handles it.
                 if not any(m in str(e).lower() for m in STRUCTURED_FALLBACK_ERRORS):
                     raise
-                log.warning("%s: structured outputs failed (%s); asking for plain JSON", purpose, str(e)[:160])
+                log.warning("%s: structured outputs failed (%s); asking for plain JSON from now on", purpose, str(e)[:160])
+                _remember_plain_json(schema)
                 resp, total_cost = _create_with_pause_handling(messages_api, kwargs, purpose, model)
         else:
             resp, total_cost = _create_with_pause_handling(messages_api, kwargs, purpose, model)

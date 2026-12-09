@@ -88,10 +88,7 @@ TOPICS = [
             "Running gear, travel gear and home stuff are most interesting. Tip: forward the Wirecutter deals "
             "newsletter to wirecutter@ the inbox domain."
         ),
-        "sources": [
-            {"kind": "websearch", "name": "Wirecutter deals search", "active": False, "config": {
-                "query": "Wirecutter deals of the day (nytimes.com/wirecutter/deals)", "days": 2}},
-        ],
+        "sources": [],  # its deals arrive by forwarded newsletter (wirecutter@)
     },
     {
         "slug": "amex",
@@ -567,6 +564,34 @@ def _undated_trip_ideas(session: Session) -> str:
     return f"{undated} ideas lost a made-up day; {relabeled} cards now say Add to trip"
 
 
+def _remove_dead_sources(session: Session) -> str:
+    """Dec 9, 2026, the owner's go-ahead: delete three things that never worked or were switched off, with no
+    replacement. The Amtrak fare sales topic (its page watcher was refused by the site from the start), the
+    "Wirecutter deals search" source (off; Wirecutter comes by forwarded newsletter) and the "Send me these emails
+    daily" rule (off since Dec 6). The Chief of Staff's main call also skips a reply format the API always rejects."""
+    from sqlalchemy import func
+
+    from app import llm, settings_store
+    from app.cos import leader
+    from app.models import Instruction
+
+    gone = []
+    for topic in session.scalars(select(Topic).where(Topic.slug == "amtrak-downeaster-and-northeast-regional-fare-sales")):
+        session.delete(topic)  # its sources go with it
+        gone.append("the Amtrak fare sales topic")
+    for src in session.scalars(select(Source).where(Source.kind == "websearch", Source.name == "Wirecutter deals search")):
+        session.delete(src)
+        gone.append("the Wirecutter deals search")
+    for rule in session.scalars(select(Instruction).where(func.lower(Instruction.text).like("send me these emails daily%"))):
+        session.delete(rule)
+        gone.append("the \"Send me these emails daily\" rule")
+    # the main call's format failed as "Schema is too complex" on every run since Dec 7: go straight to plain JSON
+    key = llm._schema_key(leader._Proposals)
+    known = [k for k in (settings_store.get(session, llm.PLAIN_JSON_SETTING) or []) if not k.startswith("_Proposals:")]
+    settings_store.set(session, llm.PLAIN_JSON_SETTING, known + [key])
+    return ("removed " + ", ".join(gone)) if gone else "nothing to remove"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -591,6 +616,7 @@ MIGRATIONS = [
     ("2026-12-07-retry-6pm-chief-of-staff", _retry_6pm_chief_of_staff),
     ("2026-12-10-drop-old-board", _drop_old_board),
     ("2026-12-09-undated-trip-ideas", _undated_trip_ideas),
+    ("2026-12-09-remove-dead-sources", _remove_dead_sources),
 ]
 
 
