@@ -202,7 +202,7 @@ def test_email_button_and_signed_link(monkeypatch):
         _wipe(s)
         rows = questions.ensure_round(s)
         qid = rows[0].id
-        subject, html = emails.daily(s, send=False)
+        subject, html = emails.morning(s, send=False)
     assert "3 questions for you · about 1 min" in html and "1 of 3." in html and "start on the board ›" in html
     url = questions.answer_url(qid, 1)
     assert url in html.replace("&amp;", "&")

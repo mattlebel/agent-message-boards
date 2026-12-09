@@ -209,10 +209,13 @@ def test_emails_render_and_send(monkeypatch):
         assert emails.deliver_urgent(s) == 0
         nl = emails.daily(s)
         assert nl.subject.startswith("Our daily 1:1 · ") and d.sent_at is not None and "Chicago 2027" in sent[-1][1]
-        assert "/qa/" in sent[-1][1] and "/a/" in sent[-1][1] and "questions for you" in sent[-1][1]
+        assert "/a/" in sent[-1][1] and "questions for you" not in sent[-1][1]  # questions come in the morning
         settings_store.set(s, "strava_summary", "Training from Strava:\n- This week so far (Mon Nov 30-Thu Dec 3): 6.8 mi over 2 runs.\n"
                                                 "- Last week (Mon Nov 23-Sun Nov 29): 8.7 mi over 2 runs.\n- The 4 weeks before that averaged 13.1 mi/week.")
         cards.apply_action(s, d, "done")
+        from app.cos import questions
+
+        questions.ensure_round(s)  # the morning's round, still waiting: the weekly 1:1 shows it too
         weekly = emails.weekly(s)
         html = sent[-1][1]
         assert weekly.subject == "Our weekly 1:1" and "Done this week" in html and "Chicago 2027" in html
@@ -242,29 +245,39 @@ def test_daily_one_on_one(monkeypatch):
         assert subject.startswith("Our daily 1:1 · ") and nl.kind == "cos_daily"
         assert "Decisions" in html and "Chicago 2027" in html and d.sent_at is not None
         assert "Tomorrow and next" in html and "Reminder: Brooklyn Half 2027" in html
-        assert len(prompts) == 1 and "kick-off" in prompts[-1]  # the first round ever gets to know you
-        assert "3 questions for you" in html and "1 of 3." in html and "Yes, spring" in html
-        assert "the other 2 open on the board" in html
+        assert not prompts and "questions for you" not in html  # the questions come with the morning scan
         again_subject, again = emails.daily(s, send=False)
         assert "Still open" not in again and "Chicago 2027" in again  # already emailed: a one-line row now
-        assert len(prompts) == 1  # the round is written once a day
         _wipe(s)
 
 
 def test_morning_scan(monkeypatch):
     init_db()
-    sent = []
+    sent, prompts = [], []
     monkeypatch.setattr(emailer, "send", lambda to, subject, html, text="", scheduled_at="", **kw: sent.append((subject, html)) or "id")
+    real = llm.generate
+
+    def spy(**kw):
+        if kw.get("purpose") == "cos_questions":
+            prompts.append(kw["user"])
+        return real(**kw)
+
+    monkeypatch.setattr(llm, "generate", spy)
     with session_scope() as s:
         _wipe(s)
         u, d, f = _seed(s)
         nl = emails.morning(s)
         subject, html = sent[-1]
-        assert subject == "Good morning: 1 decision, 1 thing worth knowing" and nl.kind == "cos_morning"
+        assert subject.startswith("Good morning: 1 decision, ") and subject.endswith(" questions, 1 thing worth knowing")
+        assert nl.kind == "cos_morning"
         assert "Chicago 2027" in html and "Brooklyn Half 2027" in html and "nyrr.org" in html
         assert html.count("Dismiss") == 1 and "/a/" in html
         assert d.sent_at is not None and f.sent_at is not None
+        assert len(prompts) == 1 and "kick-off" in prompts[-1]  # the first round ever gets to know you
+        assert "questions for you" in html and "1 of " in html and "Yes, spring" in html
+        assert html.index("Decisions") < html.index("questions for you") < html.index("Worth knowing")
         assert emails.morning(s) is None  # nothing new since: no email
+        assert len(prompts) == 1  # the round is written once a day
         _wipe(s)
 
 

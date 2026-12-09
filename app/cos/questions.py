@@ -1,5 +1,6 @@
 """Daily questions: a round of 5, 8 or 10 a day (8 to start) so the Chief of Staff can write rules, tune and add
-topics, and learn about the owner. The 7pm 1:1 shows the first question; the board asks the rest one at a time.
+topics, and learn about the owner. The 6am morning scan shows the first question; the board asks the rest one at a
+time.
 
 One Sonnet call writes the round (plus up to 4 extras for "Answer 4 more") from the rules, topics, profile, the
 last day's cards and the reasons typed on them. Every answer records what it changed in `Question.changes`, so the
@@ -149,7 +150,7 @@ How to write a round:
 - Write fewer rather than pad with weak ones."""
 
 FOCUS_DAILY = """A mix for today:
-- one or two checks on today's cards ("was this worth a card?", "does this kind of offer count for you?")
+- one or two checks on the last day's cards ("was this worth a card?", "does this kind of offer count for you?")
 - one or two rule clean-ups: rules that clash, rules that could mean two things, rules that are out of date
 - one topic, in turn: still useful, too much, too little, or a new topic worth adding
 - one from the reasons they typed on cards, or a pattern in their taps
@@ -346,7 +347,7 @@ def expire(session: Session) -> None:
 
 
 def ensure_round(session: Session, *, weekly: bool = False) -> list[Question]:
-    """Today's round, written once (the 7pm 1:1, Sunday's weekly 1:1, or a preview of either)."""
+    """Today's round, written once (the morning scan, or a preview of it). Sunday's ends with a look back."""
     day = today()
     have = list(session.scalars(select(Question).where(Question.day == day, Question.status.in_(SHOWN))
                                 .order_by(Question.position)))

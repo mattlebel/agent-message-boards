@@ -200,17 +200,13 @@ def _date_rows(dates: list[tuple[date, str]]) -> str:
 
 
 def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
-    """The 7pm daily 1:1 (Mon–Sat): today's decisions, three one-tap questions, what's coming up, running."""
+    """The 7pm daily 1:1 (Mon–Sat): today's decisions, what's coming up, running. (The questions come in the morning.)"""
     now = utcnow()
     box = _trip_box(session, "tomorrow")
     new = [c for c in pending_decisions(session) if c.id not in box.ids]
     older = [c for c in session.scalars(select(Card).where(Card.status == "open", Card.kind.in_(["urgent", "decision"]),
                                                            Card.sent_at.is_not(None)).order_by(Card.created_at))
              if c.id not in box.ids][:4]
-    from app.cos import questions
-
-    questions.ensure_round(session)
-    qs = [q for q in questions.deck(session) if q.status == "waiting"]  # today's, then any still waiting from the week
     dates = _dates(session, 7)
     if len(dates) < 2:  # a quiet week: show the next few further out
         dates = (dates + [d for d in _dates(session, 60) if d not in dates])[:4]
@@ -219,15 +215,7 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
 
     n_dec = len(new) + len(older) + box.n_book
     dec = f"{n_dec} decision{'s' if n_dec != 1 else ''}"
-    q = f"{len(qs)} question{'s' if len(qs) != 1 else ''}"
-    if n_dec and qs:
-        sub = f"{dec}, {q}, and what's coming up."
-    elif n_dec:
-        sub = f"{dec} and what's coming up."
-    elif qs:
-        sub = f"No decisions today. {q} and what's coming up."
-    else:
-        sub = "A quiet day. Here's what's coming up."
+    sub = f"{dec} and what's coming up." if n_dec else "A quiet day. Here's what's coming up."
 
     body = _title("Our daily 1:1", 26) + _p(sub, 14, MUTED) + box.html
     if new or older:
@@ -235,7 +223,6 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     body += "".join(card_html(session, c, stacked=False) for c in new)
     if older:
         body += _box((_p("Still open", 13, MUTED) if new else "") + _open_rows(older))
-    body += _question_block(session)
     info = ""
     if dates:
         info += _section("Tomorrow and next") + _date_rows(dates)
@@ -249,7 +236,7 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     html = _wrap(subject, body, footer, sub)
     if not send:
         return subject, html
-    text = "\n".join([c.title for c in box.cards + new + older] + [x.text for x in qs[:1]] + [label for _, label in dates])
+    text = "\n".join([c.title for c in box.cards + new + older] + [label for _, label in dates])
     return _send(session, "cos_daily", f"cos-daily:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
                  [c for c in box.cards if c.sent_at is None] + new)
 
@@ -373,24 +360,35 @@ def _fyi_row(card: Card, area: str) -> str:
 
 
 def morning(session: Session, send: bool = True) -> Newsletter | tuple[str, str] | None:
-    """The 6am morning scan: decisions as cards, then every new Worth knowing card as a line. Nothing new, no email."""
+    """The 6am morning scan: decisions as cards, today's questions, then every new Worth knowing card as a line.
+    Nothing new, no email."""
+    from app.cos import questions
+
     box = _trip_box(session, "today")
     decisions = [c for c in pending_decisions(session) if c.id not in box.ids]
     fyis = [c for c in session.scalars(select(Card).where(Card.status == "open", Card.kind == "fyi", Card.sent_at.is_(None),
                                                           Card.created_at >= utcnow() - timedelta(days=3))
                                        .order_by(Card.created_at.desc())) if c.id not in box.ids]
-    if not decisions and not fyis and not box.fresh:
+    questions.ensure_round(session, weekly=datetime.now(config.TZ).weekday() == 6)  # Sunday's ends with a look back
+    qs = [q for q in questions.deck(session) if q.status == "waiting"]  # today's, then any still waiting from the week
+    sent_today = session.scalar(select(func.count(Newsletter.id)).where(
+        Newsletter.kind == "cos_morning", Newsletter.edition_key.like(f"cos-morning:{questions.today()}%")))
+    new_qs = not sent_today and any(q.day == questions.today() for q in qs)  # today's round, not yet emailed
+    if not decisions and not fyis and not box.fresh and not new_qs:
         return None
     parts = []
     n_dec, n_fyi = len(decisions) + box.n_book, len(fyis) + box.n_ideas
     if n_dec:
         parts.append(f"{n_dec} decision{'s' if n_dec != 1 else ''}")
+    if qs:
+        parts.append(f"{len(qs)} question{'s' if len(qs) != 1 else ''}")
     if n_fyi:
         parts.append(f"{n_fyi} thing{'s' if n_fyi != 1 else ''} worth knowing")
     sub = (", ".join(parts) or "Your trip today") + "."
     body = _title(f"Good morning · {datetime.now(config.TZ):%a %b %-d}", 26) + _p(sub, 14, MUTED) + box.html
     if decisions:
         body += _section("Decisions") + "".join(card_html(session, c, stacked=False) for c in decisions)
+    body += _question_block(session)
     if fyis:
         shown = fyis[:MORNING_LIST_MAX]
         rows = "".join(_fyi_row(c, cards.AREA_LABELS.get((session.get(Subject, c.subject_id) or Subject()).area or "", ""))
@@ -401,10 +399,11 @@ def morning(session: Session, send: bool = True) -> Newsletter | tuple[str, str]
         body += _section("Worth knowing") + _box(rows)
     footer = _desk_link(None, "Open the Desk") + " · Reply to tell me anything."
     subject = f"Good morning: {sub[:-1]}"
-    html = _wrap(subject, body, footer, "; ".join(c.title for c in (box.cards + decisions + fyis)[:3])[:110])
+    html = _wrap(subject, body, footer, ("; ".join(c.title for c in (box.cards + decisions + fyis)[:3]) or (qs[0].text if qs else ""))[:110])
     if not send:
         return subject, html
-    text = "\n".join([c.title for c in box.cards] + [c.title for c in decisions] + [c.title for c in fyis])
+    text = "\n".join([c.title for c in box.cards] + [c.title for c in decisions] + [x.text for x in qs[:1]]
+                     + [c.title for c in fyis])
     return _send(session, "cos_morning", f"cos-morning:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
                  [c for c in box.cards if c.sent_at is None] + decisions + fyis)
 
@@ -524,10 +523,7 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     if run:
         inner += _section("Running") + _p(run)
     body = _box(inner or _p("A quiet week. Nothing was decided and nothing is waiting."))
-    from app.cos import questions
-
-    questions.ensure_round(session, weekly=True)
-    body += _question_block(session)
+    body += _question_block(session)  # Sunday's round came with the morning scan; this shows what's still waiting
     footer = ""
     if worth:
         sample = ", ".join(c.title for c in worth[:2])

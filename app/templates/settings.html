@@ -36,7 +36,7 @@
     </span>
   </div>
   <div class="srow">
-    <label for="s-qn">Questions a day<small>In the daily 1:1; Sunday's end with a look back</small></label>
+    <label for="s-qn">Questions a day<small>In the morning scan; Sunday's end with a look back</small></label>
     <select id="s-qn" name="questions_per_day">{% for n in (5, 8, 10) %}<option value="{{ n }}" {% if n == values.questions_per_day %}selected{% endif %}>{{ n }}</option>{% endfor %}</select>
   </div>
   <div class="srow">
