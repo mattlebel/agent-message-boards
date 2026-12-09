@@ -246,3 +246,214 @@ document.addEventListener("click", (ev) => {
     if (b) { e.preventDefault(); b.click(); }
   });
 })();
+
+// The trip sheet: each cell is a <details> whose form is the editor. Here it floats over the sheet and saves in
+// place: Enter saves and moves down, Tab from the last field saves and moves right (Shift+Tab from the first moves
+// left), Esc or a click outside closes, arrow keys move between cells. Without this script the editor opens in the
+// cell and posts the page.
+(function () {
+  if (!document.querySelector("[data-sheet]") || !window.fetch) return;
+  const COLS = ["where", "travel", "stay", "cost", "plan", "notes"];
+  const FIELDS = "input:not([type=hidden]):not([type=radio]), select, textarea, input[type=radio]:checked";
+  let snap = "";      // the open form's values when it opened: nothing changed means nothing to save
+  let busy = false;
+  const sheet = () => document.querySelector("[data-sheet]");
+  const mark = () => { const s = sheet(); if (s) s.classList.add("js"); };
+  mark();
+  const openCell = () => document.querySelector("[data-sheet] details.cell[open]");
+  const values = (form) => new URLSearchParams(new FormData(form)).toString();
+  const fields = (pop) => [...pop.querySelectorAll(FIELDS)].filter((el) => !el.disabled && el.offsetParent !== null);
+  const toast = (msg) => {
+    const t = document.getElementById("toast");
+    if (!t) return;
+    document.getElementById("toast-msg").textContent = msg;
+    const u = document.getElementById("toast-undo");
+    if (u) u.hidden = true;
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
+  };
+  const place = (d) => {  // float the editor under its cell, inside the window
+    const pop = d.querySelector(".pop");
+    if (!pop) return;
+    const r = d.closest("td").getBoundingClientRect();
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    let left = pop.classList.contains("pop-r") ? r.right - w : r.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    let top = r.top + Math.min(r.height, 44) + 2;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 2);
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  };
+  const cellAt = (iso, col) => document.getElementById(`c-${iso}-${col}`);
+  const focusCell = (td) => {
+    const s = td && td.querySelector("details.cell > summary");
+    if (s) s.focus();
+  };
+  const neighbor = (td, move) => {  // the cell right, left or below
+    if (!td) return null;
+    const tr = td.closest("tr");
+    const iso = tr.dataset.iso;
+    let i = COLS.indexOf(td.dataset.col);
+    let row = tr;
+    if (move === "down" || move === "up") {
+      row = move === "down" ? tr.nextElementSibling : tr.previousElementSibling;
+      return row ? cellAt(row.dataset.iso, td.dataset.col) : null;
+    }
+    i += move === "right" ? 1 : -1;
+    if (i >= COLS.length) { row = tr.nextElementSibling; i = 0; }
+    if (i < 0) { row = tr.previousElementSibling; i = COLS.length - 1; }
+    return row ? cellAt(row === tr ? iso : row.dataset.iso, COLS[i]) : null;
+  };
+  const close = (d, refocus) => {
+    if (!d) return;
+    const form = d.querySelector("form");
+    if (form) { form.reset(); const e = form.querySelector(".perr"); if (e) e.textContent = ""; }
+    d.open = false;
+    if (refocus) d.querySelector("summary").focus();
+  };
+
+  // opening a cell closes any other, floats the editor and puts the cursor in its first field
+  document.addEventListener("toggle", (ev) => {
+    const d = ev.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("cell")) return;
+    if (!d.open) {  // closed without saving: drop what was typed
+      const f = d.querySelector("form");
+      if (f) { f.reset(); const e = f.querySelector(".perr"); if (e) e.textContent = ""; }
+      return;
+    }
+    document.querySelectorAll("[data-sheet] details.cell[open]").forEach((o) => { if (o !== d) close(o, false); });
+    place(d);
+    const form = d.querySelector("form");
+    snap = form ? values(form) : "";
+    const first = d.querySelector("[data-first]") || fields(d.querySelector(".pop"))[0];
+    if (first) {
+      first.focus();
+      if (first.tagName === "TEXTAREA" || first.type === "text") {
+        try { const n = first.value.length; first.setSelectionRange(n, n); } catch (e) {}
+      }
+    }
+  }, true);
+  window.addEventListener("resize", () => { const d = openCell(); if (d) place(d); });
+  document.addEventListener("scroll", () => { const d = openCell(); if (d) place(d); }, true);
+
+  document.addEventListener("click", (ev) => {
+    const d = openCell();
+    if (d && !d.contains(ev.target)) close(d, false);
+    const cancel = ev.target.closest("[data-sheet] [data-cancel]");
+    if (cancel) close(cancel.closest("details.cell"), true);
+    const gap = ev.target.closest("[data-sheet] a[data-open]");
+    if (gap) {  // "2 things to sort": open that cell
+      ev.preventDefault();
+      const td = document.getElementById(gap.getAttribute("href").slice(1));
+      const cells = td ? td.querySelectorAll("details.cell") : [];
+      const target = cells[cells.length - 1];
+      if (target) {
+        td.scrollIntoView({ block: "center", behavior: "smooth" });
+        setTimeout(() => { target.open = true; }, 250);
+      }
+    }
+  });
+
+  const save = async (form, move, extra) => {
+    const d = form.closest("details.cell");
+    const td = form.closest("td");
+    const err = form.querySelector(".perr");
+    const fd = new FormData(form);
+    if (extra) fd.append(extra.name, extra.value);
+    if (!extra && move && values(form) === snap) {  // nothing changed: just move
+      close(d, false);
+      focusCell(neighbor(td, move) || td);
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    const target = move ? neighbor(td, move) : td;
+    const targetId = target ? target.id : td.id;
+    form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    try {
+      const r = await fetch(form.action, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-Requested-With": "fetch" } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "That didn't save. Try again.");
+      const wrap = document.createElement("div");
+      wrap.innerHTML = j.html;
+      const fresh = wrap.querySelector("[data-sheet]");
+      if (!fresh) throw new Error("That didn't save. Reload the page and try again.");
+      sheet().replaceWith(fresh);
+      mark();
+      focusCell(document.getElementById(targetId));
+      toast(j.message || "Saved.");
+      if (fd.has("s_city") || fd.has("s_name") || fd.has("s_clear") || fd.has("s_cost") || fd.has("s_url")) refreshStops();
+    } catch (e) {
+      form.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+      if (err) err.textContent = e.message;
+    } finally {
+      busy = false;
+    }
+  };
+  // a city or hotel saved from the sheet: redraw the route and "Cities and stays" so they don't go stale
+  const refreshStops = async () => {
+    try {
+      const r = await fetch(location.pathname, { credentials: "same-origin" });
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      [".route", ".stops-wrap"].forEach((sel) => {
+        const now = document.querySelector(sel), next = doc.querySelector(sel);
+        if (now && next) now.replaceWith(next);
+        else if (!now && next && sel === ".route") document.querySelector(".sub").after(next);
+      });
+    } catch (e) {}
+  };
+
+  let pending = null;  // the move a key asked for, read by the submit that follows
+  document.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (!form.closest("[data-sheet] details.cell")) return;
+    ev.preventDefault();
+    const by = ev.submitter;
+    const extra = by && by.name ? { name: by.name, value: by.value } : null;
+    const move = by ? null : (pending || "down");  // a button click saves in place; Enter and Tab move on
+    pending = null;
+    save(form, move, extra);
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const t = ev.target;
+    const d = t.closest && t.closest("[data-sheet] details.cell");
+    if (!d) return;
+    if (t.tagName === "SUMMARY") {  // a closed cell: arrows move, Enter and Space open (the browser does that)
+      const dir = { ArrowRight: "right", ArrowLeft: "left", ArrowDown: "down", ArrowUp: "up" }[ev.key];
+      if (dir && !d.open) {
+        const next = neighbor(t.closest("td"), dir);
+        if (next) { ev.preventDefault(); focusCell(next); }
+      }
+      if (ev.key === "Escape" && d.open) { ev.preventDefault(); close(d, true); }
+      return;
+    }
+    const form = t.form;
+    if (!form) return;
+    if (ev.key === "Escape") { ev.preventDefault(); close(d, true); return; }
+    if (ev.key === "Enter" && t.tagName === "TEXTAREA" && !ev.shiftKey) {
+      ev.preventDefault();
+      pending = "down";
+      form.requestSubmit();
+      return;
+    }
+    if (ev.key === "Enter" && t.tagName === "INPUT" && !ev.shiftKey) {
+      ev.preventDefault();  // Enter in any field saves (radios and checkboxes included) and moves down
+      pending = "down";
+      form.requestSubmit();
+      return;
+    }
+    if (ev.key === "Tab") {
+      const list = fields(d.querySelector(".pop"));
+      const last = list[list.length - 1], first = list[0];
+      if ((!ev.shiftKey && t === last) || (ev.shiftKey && t === first)) {
+        ev.preventDefault();
+        pending = ev.shiftKey ? "left" : "right";
+        if (values(form) === snap) { save(form, pending); pending = null; }
+        else form.requestSubmit();
+      }
+    }
+  });
+})();

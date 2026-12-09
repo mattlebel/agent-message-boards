@@ -489,3 +489,173 @@ label.drow:has(input:not(:checked)) > span { text-decoration: line-through; colo
 .qd-chg form { margin: 0; flex: none; }
 .qd-chg details summary { padding: 8px 12px; color: var(--m-muted); cursor: pointer; }
 @media (max-width: 760px) { .qd { margin-top: 12px; padding: 16px 16px 14px; } }
+
+/* --- Trip sheet: a row a day on a laptop, a card a day on a phone (templates/_trip_sheet.html) -------------- */
+.trip-page.wide { max-width: 1180px; }
+.sh-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; flex-wrap: wrap; margin: 14px 0 12px; }
+.sh-left { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.seg { display: inline-flex; width: auto; margin: 0; border: 1px solid var(--m-line); border-radius: 8px; overflow: hidden; background: var(--m-bg); }
+.seg a { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; font-size: 0.82rem; color: var(--m-ink); text-decoration: none; }
+.seg a + a { border-left: 1px solid var(--m-line); }
+.seg a[aria-current] { background: var(--m-accent); color: var(--m-pri-ink); font-weight: 600; }
+.sh-hint { font-size: 0.8rem; color: var(--m-muted); }
+.sh-csv { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 500; color: var(--m-accent); }
+.sh-tot { display: none; font-size: 0.78rem; color: var(--m-muted); text-align: right; line-height: 1.35; }
+.sh-gaps { display: flex; align-items: flex-start; gap: 10px; background: var(--m-warn); border: 1px solid var(--m-warn-line); border-radius: 8px;
+  padding: 10px 14px; font-size: 0.84rem; line-height: 1.5; margin: 0 0 12px; }
+.sh-gaps svg { flex: none; margin-top: 2px; color: var(--m-chg); }
+.sh-gaps a { color: var(--m-ink); }
+.sh-gaps .sm { display: none; }
+.sh-note { margin: 0 0 10px; }
+.sh-wrap { overflow-x: auto; background: var(--m-bg); border: 1px solid var(--m-line); border-radius: 10px; margin-bottom: 12px; }
+table.sheet { width: 100%; min-width: 960px; table-layout: fixed; border-collapse: separate; border-spacing: 0; margin: 0; font-size: 0.82rem; }
+table.sheet th { font: 600 0.66rem/1.2 var(--m-body); letter-spacing: .08em; text-transform: uppercase; color: var(--m-muted);
+  background: var(--m-canvas); padding: 9px 10px; border-bottom: 1px solid var(--m-line); text-align: left; }
+table.sheet th.c-day { width: 10%; } table.sheet th.c-where { width: 11%; } table.sheet th.c-travel { width: 19%; }
+table.sheet th.c-stay { width: 18%; } table.sheet th.c-cost { width: 10%; } table.sheet th.c-plan { width: 15%; } table.sheet th.c-notes { width: 17%; }
+table.sheet td { position: relative; vertical-align: top; padding: 0; border-bottom: 1px solid var(--m-line); border-left: 1px solid var(--m-line);
+  background: var(--m-bg); color: var(--m-ink); line-height: 1.4; overflow-wrap: anywhere; }
+table.sheet td:first-child { border-left: 0; padding: 8px 10px; }
+table.sheet tbody tr.ns > td { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--m-muted) 45%, transparent); }
+table.sheet .c-day b { display: block; font-weight: 600; }
+table.sheet .c-day small { color: var(--m-muted); font-size: 0.74rem; }
+.sheet details.cell { margin: 0; padding: 0; border: 0; }
+.sheet details.cell > summary { list-style: none; display: block; min-height: 38px; padding: 8px 10px; margin: 0; cursor: pointer; color: var(--m-ink); line-height: 1.4; }
+.sheet details.cell > summary::-webkit-details-marker { display: none; }
+.sheet details.cell > summary::after { content: none; display: none; }
+.sheet details.cell > summary:hover { background: var(--m-canvas); }
+.sheet details.cell > summary:focus { outline: none; }
+.sheet details.cell > summary:focus-visible, .sheet details.cell[open] > summary { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+.sheet details.cell[open] > summary { background: var(--m-soft); }
+.sheet details.cell.more > summary { min-height: 0; padding-top: 0; }
+.sheet .add { visibility: hidden; color: var(--m-accent); font-size: 0.76rem; }
+.sheet tr:hover .add, .sheet summary:focus-visible .add, .sheet details[open] .add { visibility: visible; }
+.sheet .k, .dcard .k { font: 700 0.62rem/1 var(--m-body); letter-spacing: .07em; color: var(--m-accent); margin-right: 6px; }
+.sheet .m { display: block; color: var(--m-muted); font-size: 0.76rem; }
+.sheet .m.cont { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; }
+.sheet .hn { display: block; font-weight: 600; padding-right: 16px; }
+.sheet .ext { position: absolute; top: 10px; right: 8px; color: var(--m-accent); line-height: 0; }
+.sheet .gap { display: block; color: var(--m-chg); font-weight: 600; }
+.sheet .gapadd { font-size: 0.76rem; color: var(--m-accent); }
+.sheet td.gapcell, .sheet details.gapcell > summary { background: var(--m-warn); }
+.sheet .arr { display: block; padding: 8px 10px 0; color: var(--m-muted); font-size: 0.76rem; }
+.sheet .pln { display: block; }
+.sheet .pln i { font-style: normal; color: var(--m-muted); }
+.sheet .nt { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.sheet .nlink { display: block; padding: 0 10px 8px; font-size: 0.74rem; }
+table.sheet tfoot td { padding: 9px 10px; background: var(--m-canvas); font-weight: 600; border-bottom: 0; }
+table.sheet tfoot small { display: block; font-weight: 400; color: var(--m-muted); }
+.sheet .tot { display: block; }
+
+/* the editor in a cell: inline without script; app.js floats it over the sheet */
+.sheet .pop { margin: 0 6px 8px; padding: 12px; background: var(--m-bg); border: 1px solid var(--m-line); border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16); text-align: left; font-size: 0.84rem; line-height: 1.4; }
+[data-sheet].js .pop { position: fixed; z-index: 60; margin: 0; width: 310px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow-y: auto; }
+.sheet .pop form, .dayform { margin: 0; }
+.sheet .pop label, .dayform label { display: grid; gap: 3px; margin: 0 0 8px; font-size: 0.76rem; font-weight: 500; color: var(--m-muted); }
+.sheet .pop input:not([type=radio]):not([type=checkbox]), .sheet .pop select, .sheet .pop textarea {
+  margin: 0; height: auto; padding: 6px 9px; font-size: 0.86rem; color: var(--m-ink); }
+.sheet .pop small { margin-top: 2px; font-size: 0.72rem; font-weight: 400; color: var(--m-muted); }
+.sheet .pop .hint { margin: 0 0 8px; font-size: 0.74rem; color: var(--m-muted); }
+.sheet .pop .two, .dayform .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.pb { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.pb .b { padding: 6px 12px; font-size: 0.8rem; }
+.pb .linkbtn.danger { margin-left: auto; font-size: 0.8rem; color: var(--m-urgent); }
+.pb .perr { flex-basis: 100%; color: var(--m-urgent); font-size: 0.76rem; }
+.pb .perr:empty { display: none; }
+.sheet .pop fieldset, .dayform fieldset { border: 0; padding: 0; margin: 0 0 8px; min-width: 0; }
+.sheet .pop legend, .dayform legend { padding: 0; margin: 0 0 4px; font-size: 0.76rem; font-weight: 500; color: var(--m-muted); }
+.sheet .pop .chips, .dayform .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sheet .pop .chips label, .dayform .chips label { position: relative; display: inline-block; margin: 0; cursor: pointer; }
+.sheet .pop .chips input, .dayform .chips input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.sheet .pop .chips span, .dayform .chips span { display: inline-block; padding: 4px 11px; border: 1px solid var(--m-line); border-radius: 999px; font-size: 0.8rem; color: var(--m-ink); }
+.sheet .pop .chips input:checked + span, .dayform .chips input:checked + span { border-color: var(--m-accent); background: var(--m-soft); color: var(--m-accent); font-weight: 600; }
+.sheet .pop .chips input:focus-visible + span, .dayform .chips input:focus-visible + span { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+.sheet .pop .nights label, .dayform .nights label { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 0.82rem; font-weight: 400; color: var(--m-ink); }
+.sheet .pop .nights input, .dayform .nights input { margin: 0; }
+.pline { display: grid; grid-template-columns: 8.6em minmax(0, 1fr); gap: 6px; margin: 0 0 6px; }
+.pline input { margin: 0 !important; }
+
+/* phone: a card a day; tapping it opens the day as a form */
+.sh-cards { display: none; }
+.dcard { position: relative; display: grid; gap: 7px; padding: 12px 14px; border: 1px solid var(--m-line); border-radius: 10px; background: var(--m-bg); font-size: 0.86rem; line-height: 1.4; }
+.dcard:hover { border-color: var(--m-muted); }
+.dcard .dh { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.dcard h3 { margin: 0; font: 600 0.95rem/1.3 var(--m-body); }
+.dcard h3 span { font-weight: 400; font-size: 0.8rem; color: var(--m-muted); }
+.dcard .dpl { font-size: 0.8rem; color: var(--m-muted); text-align: right; }
+.dcard .f { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.dcard .fl { font: 600 0.66rem/1.5 var(--m-body); letter-spacing: .06em; color: var(--m-muted); }
+.dcard .blk { display: block; }
+.dcard .m { color: var(--m-muted); }
+.dcard .gap { color: var(--m-chg); font-weight: 600; }
+.dcard small { display: block; font-size: 0.78rem; color: var(--m-muted); }
+.dcard .hn { position: relative; z-index: 2; font-weight: 600; color: var(--m-ink); }
+.dcard .nt { white-space: pre-line; }
+.dcard .edit::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.dcard .edit:focus-visible::after { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .trip-page.wide { max-width: none; }
+  .sh-wrap, .sh-hint, .sh-csv, .sh-gaps .lg { display: none; }
+  .sh-tot { display: block; }
+  .sh-gaps .sm { display: inline; }
+  .sh-cards { display: grid; gap: 10px; }
+}
+
+/* the day as a form (templates/trip_day.html) */
+.dayform { max-width: 560px; }
+.df-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 0; margin: -6px 0 6px; background: var(--m-bg); border-bottom: 1px solid var(--m-line); }
+.df-t { text-align: center; line-height: 1.3; }
+.df-t b { display: block; font-size: 1rem; }
+.df-t small { font-size: 0.78rem; color: var(--m-muted); }
+.df-s { display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--m-line); }
+.df-s h2 { margin: 0; font: 600 0.7rem/1.2 var(--m-body); letter-spacing: .08em; color: var(--m-muted); }
+.dayform input:not([type=radio]):not([type=checkbox]), .dayform select, .dayform textarea { margin: 0; font-size: 16px; color: var(--m-ink); }
+.dayform .chips span { padding: 6px 12px; font-size: 0.86rem; }
+.df-item { display: grid; gap: 8px; }
+.df-item.df-new { padding-top: 10px; border-top: 1px dashed var(--m-line) !important; }
+.df-item legend.gap { color: var(--m-chg); font-weight: 600; }
+.dayform .df-rm { display: flex; align-items: center; gap: 6px; font-weight: 400; color: var(--m-urgent); }
+.dayform .df-rm input { margin: 0; }
+.df-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 0; }
+.df-nav { display: flex; gap: 16px; font-size: 0.86rem; }
+
+/* "Add to trip ▾": the trip's days */
+details.daypick { margin: 0; }
+details.daypick > summary { display: inline-flex; align-items: center; gap: 4px; letter-spacing: 0; }
+details.daypick > summary.dp-add { padding: 0; border: 0; background: none; font: 500 0.78rem/1.3 var(--m-body); color: var(--m-ink); text-decoration: underline; text-underline-offset: 3px; }
+.wk details.daypick > summary.dp-add { padding: 0; font-size: 0.8rem; color: var(--m-ink); }
+details.daypick > summary.dp-add:hover, details.daypick[open] > summary.dp-add { color: var(--m-accent); }
+details.daypick > summary.b { padding: 8px 13px; border: 1px solid var(--m-accent); border-radius: 4px; background: var(--m-accent);
+  font: 600 0.88rem/1.2 var(--m-body); color: var(--m-pri-ink); }
+details.daypick > summary.b:hover, details.daypick[open] > summary.b { background: var(--m-accent-hover); border-color: var(--m-accent-hover); color: var(--m-pri-ink); }
+.idea details.daypick > summary.b { padding: 5px 10px; font-size: 0.8rem; }
+details.daypick .dots-menu { width: 290px; padding: 0; overflow: hidden; }
+.idea details.daypick .dots-menu, .dc details.daypick .dots-menu { left: 0; right: auto; }
+.dp-h { padding: 11px 14px 6px; font: 600 0.66rem/1.3 var(--m-body); letter-spacing: .08em; color: var(--m-muted); }
+.dp-days { max-height: 260px; overflow-y: auto; }
+details.daypick .dots-menu button { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 14px; border-radius: 0; font-weight: 500; }
+details.daypick .dots-menu button small { margin: 0; text-align: right; }
+details.daypick .dots-menu button.sug { background: var(--m-soft); }
+details.daypick .dots-menu button:hover, details.daypick .dots-menu button:focus-visible { background: var(--m-canvas); }
+.dp-none { border-top: 1px solid var(--m-line); }
+@media (max-width: 560px) {
+  .dc .brow details.daypick, .dc .brow details.daypick > summary.b { width: 100%; }
+  .dc .brow details.daypick > summary.b { justify-content: center; padding: 11px 14px; }
+  .dc .brow details.daypick .dots-menu { width: 100%; }
+}
+
+/* "Which day?": Add to trip from an email (action.html, state pick) */
+.action-page .pk-sub { margin: -6px 0 0; font-size: 0.88rem; }
+.action-page .pk-q { margin: 6px 0 0; font: 600 1rem/1.3 var(--m-body); }
+.pk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pk-grid form { margin: 0; }
+.pk-d { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; width: 100%; min-height: 52px; margin: 0;
+  padding: 6px 12px; border: 1px solid var(--m-line); border-radius: 8px; background: var(--m-bg); color: var(--m-ink); text-align: left; cursor: pointer; }
+.pk-d:hover, .pk-d:focus-visible { border-color: var(--m-accent); }
+.pk-d.sug { border-color: var(--m-accent); background: var(--m-soft); }
+.pk-d b { font-size: 0.92rem; font-weight: 600; }
+.pk-d span { font-size: 0.76rem; color: var(--m-muted); }
+.pk-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+.linkbtn.quiet { color: var(--m-muted); }

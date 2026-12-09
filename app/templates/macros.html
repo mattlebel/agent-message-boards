@@ -6,6 +6,19 @@
 </details>
 {%- endmacro %}
 
+{% macro day_menu(act, m, label='Add to trip', primary=False) -%}
+{# "Add to trip ▾": the trip's days, one click adds the idea to that day (the Desk script shows Undo). #}
+<details class="dots daypick"><summary class="{{ 'b pri' if primary else 'dp-add' }}" aria-haspopup="menu">{{ label }}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+  <div class="dots-menu" role="menu" aria-label="Pick a day">
+    <div class="dp-h">{{ m.trip.name | upper }} · PICK A DAY</div>
+    <div class="dp-days">
+    {% for d in m.days %}<form method="post" action="{{ act }}"><input type="hidden" name="verb" value="plan"><input type="hidden" name="arg" value="{{ d.date }}"><input type="hidden" name="back" value="{{ here }}"><button type="submit" role="menuitem" class="{% if d.date == m.suggested %}sug{% endif %}"{% if d.date == m.suggested %} title="Fits this day best"{% endif %}><span>{{ d.label }}</span><small>{{ d.sub }}</small></button></form>{% endfor %}
+    </div>
+    <form method="post" action="{{ act }}" class="dp-none"><input type="hidden" name="verb" value="plan"><input type="hidden" name="arg" value=""><input type="hidden" name="back" value="{{ here }}"><button type="submit" role="menuitem"><span>No day yet</span><small>pick later</small></button></form>
+  </div>
+</details>
+{%- endmacro %}
+
 {% macro status_pill(src) -%}
 {% if not src.active %}<span class="pill off">off</span>
 {% elif src.last_error %}<span class="pill err" title="{{ src.last_error }}">error</span>
@@ -25,7 +38,8 @@
     {% if c.status == 'open' %}
     <div class="brow">
       {% for a in c.actions %}
-      <form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>
+      {% if a.verb == 'plan' and (day_menus or {})[c.id] %}{{ day_menu('/cards/%d/act' % c.id, day_menus[c.id], 'Add to trip', loop.first) }}
+      {% else %}<form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ a.verb }}"><input type="hidden" name="arg" value="{{ a.arg or '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b {% if loop.first %}pri{% endif %}" type="submit">{{ a.label }}</button></form>{% endif %}
       {% endfor %}
     </div>
     {% set store = c | amex_store(subj) %}

@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import settings_store
+from app import settings_store, trips
 from app.auth import require_user
 from app.cos import cards, leader, links
 from app.db import get_session, utcnow
@@ -70,6 +70,7 @@ def desk(request: Request, tab: str = "open", user=Depends(require_user), sessio
         ctx["rows"] = rows
     everything = ctx["urgent"] + ctx["decisions"] + ctx["fyis"] + ctx["rows"]
     ctx["subjects"] = _subjects(session, everything)
+    ctx["day_menus"] = trips.day_menus(session, everything)  # trip ideas: "Add to trip ▾" lists the trip's days
     ctx["area_label"] = lambda a: cards.AREA_LABELS.get(a or "other", (a or "").title())
     ctx["updated"] = session.scalar(select(func.max(Card.created_at)))
     return _m().render(request, "desk.html", nav="desk", **ctx)
@@ -91,8 +92,6 @@ def _start_work(background: BackgroundTasks, card: Card, verb: str, arg: str) ->
     if verb == "task" and arg.startswith("trip:"):
         return f"/trips/{arg.split(':', 1)[1]}#tasks"
     if verb == "task" and arg.startswith("task:"):
-        from app import trips
-
         background.add_task(_m().run_bg, trips.run_task, int(arg.split(":", 1)[1]))
     elif verb == "more":
         background.add_task(_m().run_bg, leader.tell_me_more, card.id)
@@ -172,10 +171,29 @@ def _load(session: Session, token: str):
 
 
 def _label(card: Card, verb: str, arg: str) -> str:
+    if verb == "plan":  # a day picked on the "Which day?" page
+        return f"Adding to {trips._parse_when(arg):%a %b %-d}" if arg and trips._parse_when(arg) else "Adding to the trip"
     for a in card.actions or []:
         if a.get("verb") == verb and (a.get("arg") or "") == (arg or ""):
             return a.get("label") or verb
     return cards.NO_OFFER_LABEL if verb == "nooffer" else cards.ACTION_WORDS.get(verb, verb)
+
+
+def _pick_page(request: Request, session: Session, card: Card, token: str) -> HTMLResponse:
+    """'Add to trip' from an email: the trip's days to pick from. Each day is its own signed plan link."""
+    if card.status != "open":  # already added (or handled some other way): say so, with Undo
+        return _page(request, state="done", card=card, token=token, message=cards.confirmation(session, card),
+                     can_undo=card.status == "acted", ask_reason=False)
+    trip = trips.trip_for_card(session, card)
+    plan = next((a for a in card.actions or [] if a.get("verb") == "plan"), {})
+    no = next((a for a in card.actions or [] if a.get("verb") in ("mute", "dismiss")), {"verb": "dismiss", "label": "Not for us"})
+    days = trips.day_choices(session, trip) if trip is not None else []
+    for d in days:
+        d["token"] = links.make_token(card.id, "plan", d["date"])
+    src = next((x for x in ((card.how or {}).get("sources") or []) if isinstance(x, str) and x.startswith("http")), "")
+    return _page(request, state="pick", card=card, trip=trip, days=days, suggested=plan.get("arg") or "", source=src,
+                 none_token=links.make_token(card.id, "plan", ""), no_token=links.make_token(card.id, no["verb"]),
+                 no_label=no.get("label") or "Not for us")
 
 
 @router.get("/a/{token}", response_class=HTMLResponse)
@@ -184,6 +202,8 @@ def action_link(request: Request, token: str, session: Session = Depends(get_ses
     card, verb, arg = _load(session, token)
     if card is None:
         return _page(request, state="invalid", card=None)
+    if verb == "pick":
+        return _pick_page(request, session, card, token)
     if card.status == "acted" and card.action_taken == verb:
         return RedirectResponse(f"/a/{token}/done", status_code=303)
     return _page(request, state="pending", card=card, token=token, label=_label(card, verb, arg))
@@ -194,6 +214,8 @@ def action_apply(request: Request, background: BackgroundTasks, token: str, sess
     card, verb, arg = _load(session, token)
     if card is None:
         return _page(request, state="invalid", card=None)
+    if verb == "pick":  # the "Which day?" page only shows; each day posts its own link
+        return RedirectResponse(f"/a/{token}", status_code=303)
     if not (card.status == "acted" and card.action_taken == verb):
         cards.apply_action(session, card, verb, arg)
         session.commit()

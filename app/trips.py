@@ -25,9 +25,13 @@ log = logging.getLogger(__name__)
 
 ADDRESSES = {"travel-planning", "trips", "trip"}
 BOOKING_KINDS = ("flight", "hotel", "reservation")
-LINE_KINDS = BOOKING_KINDS + ("train", "plan")  # what shows as a line on a day; a train comes from an uploaded plan
+TRAVEL_KINDS = ("flight", "train", "car", "bus", "ferry", "travel")  # the trip sheet's Travel column ("travel" = other)
+# what shows as a line on a day; trains come from an uploaded plan, the rest of the travel from the trip sheet
+LINE_KINDS = BOOKING_KINDS + ("train", "plan", "car", "bus", "ferry", "travel")
+TAG_KINDS = BOOKING_KINDS + TRAVEL_KINDS  # lines that show their kind ("FLIGHT", "TRAIN")
 KIND_LABELS = {"flight": "Flight", "hotel": "Stay", "reservation": "Booking", "train": "Train", "event": "Event",
-               "idea": "Idea", "note": "Note", "plan": "Plan", "tobook": "To book"}
+               "idea": "Idea", "note": "Note", "plan": "Plan", "tobook": "To book", "car": "Car", "bus": "Bus",
+               "ferry": "Ferry", "travel": "Travel"}
 PARTS_OF_DAY = ("All day", "Morning", "Afternoon", "Evening", "Night")  # an uploaded line with no time keeps one
 NEEDS_BOOKING = "Needs booking"  # in an idea's details: adding it to the plan also puts it on To book
 
@@ -246,7 +250,7 @@ def research(session: Session, trip: Trip) -> int:
                                          NEEDS_BOOKING if f.needs_booking and f.kind != "book" else "") if x)
         row = TripItem(trip_id=trip.id, kind="event" if f.kind == "event" or (f.kind == "book" and f.when) else "idea",
                        title=f.title[:500], details=details[:1000], url=f.url if f.url.startswith("http") else "",
-                       starts_at=fit_day(trip, stops, _parse_when(f.when), f.city), source="research")
+                       starts_at=fit_day(trip, stops, _idea_when(f, stops), f.city), source="research")
         session.add(row)
         rows.append(row)
         seen.add(f.title.lower())
@@ -258,6 +262,14 @@ def research(session: Session, trip: Trip) -> int:
 
         _cos(session, "trip_finds", trip, found, rows)
     return len(found)
+
+
+def _idea_when(f: _Found, stops: list[TripStop]) -> datetime | None:
+    """The day a find happens. An undated idea on a trip with no cities yet has no day (the model tends to put the
+    trip's first day); it waits under "Add to trip" for you to pick one."""
+    if f.kind == "idea" and not stops:
+        return None
+    return _parse_when(f.when)
 
 
 def research_due_trips(session: Session) -> int:
@@ -395,7 +407,50 @@ def ideas_for(session: Session, trip: Trip) -> list[dict]:
         day = _day0(item.starts_at) if item.starts_at and start and start <= _day0(item.starts_at) <= end else None
         out.append({"item": item, "card": card if card is not None and card.status == "open" else None, "day": day,
                     "needs_booking": NEEDS_BOOKING in (item.details or ""),
-                    "label": f"Add to {day:%a %b %-d}" if day else "Add to plan"})
+                    "label": "Add to plan"})
+    return out
+
+
+def trip_for_card(session: Session, card) -> Trip | None:
+    """The trip a trip card is about: through its trip item, or its subject key ('trips:<trip id>:...')."""
+    from app.models import Subject
+
+    item = session.get(TripItem, (card.how or {}).get("trip_item_id") or 0)
+    if item is not None and item.trip_id:
+        return session.get(Trip, item.trip_id)
+    subj = session.get(Subject, card.subject_id)
+    m = re.match(r"trips:(\d+):", subj.key if subj is not None else "")
+    return session.get(Trip, int(m.group(1))) if m else None
+
+
+def day_choices(session: Session, trip: Trip) -> list[dict]:
+    """The trip's days for an "Add to trip" menu: 'Mon Jan 11', 'Day 1 · Tokyo'."""
+    if not trip.start_date:
+        return []
+    stops = stops_for(session, trip)
+    start, end = _day0(trip.start_date), _day0(trip.end_date or trip.start_date)
+    out, d, n = [], start, 1
+    while d <= end and n <= 60:
+        place = place_on(stops, d) if stops else ""
+        out.append({"date": f"{d:%Y-%m-%d}", "label": f"{d:%a %b %-d}", "sub": f"Day {n}" + (f" · {place}" if place else "")})
+        d, n = d + timedelta(days=1), n + 1
+    return out
+
+
+def day_menus(session: Session, cards_: list) -> dict[int, dict]:
+    """For trip idea cards (they have a "plan" button): the trip and its days, for the "Add to trip" menu."""
+    out: dict[int, dict] = {}
+    days_by_trip: dict[int, list[dict]] = {}
+    for c in cards_:
+        plan = next((a for a in c.actions or [] if a.get("verb") == "plan"), None)
+        if plan is None or c.status != "open":
+            continue
+        trip = trip_for_card(session, c)
+        if trip is None or not trip.start_date:
+            continue
+        if trip.id not in days_by_trip:
+            days_by_trip[trip.id] = day_choices(session, trip)
+        out[c.id] = {"trip": trip, "days": days_by_trip[trip.id], "suggested": plan.get("arg") or ""}
     return out
 
 
@@ -562,10 +617,10 @@ def card_verb(session: Session, card, verb: str, arg: str) -> tuple[str, dict]:
 
 
 def delete_trip(session: Session, trip: Trip) -> None:
-    """A trip and everything on it: items, tasks, stops, uploaded plans."""
-    from app.models import TripTask, TripUpload
+    """A trip and everything on it: items, tasks, stops, day notes, uploaded plans."""
+    from app.models import TripDay, TripTask, TripUpload
 
-    for model in (TripItem, TripTask, TripStop, TripUpload):
+    for model in (TripItem, TripTask, TripStop, TripDay, TripUpload):
         for row in session.scalars(select(model).where(model.trip_id == trip.id)):
             session.delete(row)
     session.delete(trip)
@@ -613,6 +668,12 @@ def _trip_context(session: Session, trip: Trip) -> str:
     plan = plan_text(session, trip, 60)
     if plan:
         lines.append(f"Day plan: {plan}")
+    from app.models import TripDay
+
+    day_notes = [f"{d.day:%a %b %-d}: {' '.join(d.notes.split())}" for d in session.scalars(
+        select(TripDay).where(TripDay.trip_id == trip.id).order_by(TripDay.day)) if d.notes.strip()]
+    if day_notes:
+        lines.append("The owner's notes by day: " + "; ".join(day_notes)[:3000])
     if trip.notes:
         lines.append(f"The owner's notes for this trip: {trip.notes}")
     return "\n".join(lines)

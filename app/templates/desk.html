@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import cos_card, dots, inplace_ui, desk_tabs with context %}
+{% from "macros.html" import cos_card, day_menu, dots, inplace_ui, desk_tabs with context %}
 {% block title %}Desk{% endblock %}
 {% block content %}
 <div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff{% if updated %} · updated {{ updated | et('%-I:%M %p') }}{% endif %}</span></div>
@@ -18,10 +18,10 @@
     {% set s = subjects[c.subject_id] %}
     <div class="wk" data-item>
       <span>{% set src = c | link %}{% if src %}<a class="t" href="{{ src }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span class="t">{{ c.title }}</span>{% endif %}<small>{{ area_label(s.area) or 'Other' }}{% if c.how and c.how.sources %} · {{ c.how.sources[0] | host }}{% endif %}{% if c.body %} · {{ c.body | truncate(140) }}{% endif %}</small></span>
-      {# A card with its own first button (a trip idea's "Add to Fri Jan 15") shows that instead of Done. #}
+      {# A card with its own first button shows that instead of Done; a trip idea's is "Add to trip ▾", a menu of the trip's days. #}
       {% set own = c.actions and c.actions[0].verb != 'done' %}
       {% set ns = namespace(more=[]) %}{% if own %}{% for a in c.actions[1:] %}{% set ns.more = ns.more + [(a.verb, a.label, '')] %}{% endfor %}{% endif %}
-      <span class="brow" style="gap:14px"><form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ c.actions[0].verb if own else 'done' }}"><input type="hidden" name="arg" value="{{ (c.actions[0].arg or '') if own else '' }}"><input type="hidden" name="back" value="{{ here }}"><button type="submit">{{ c.actions[0].label if own else 'Done' }}</button></form>{{ dots(c, ns.more + [("good", "Good. More like this", "Counts as done. Teaches me to find more."), ("dismiss", "Dismiss", "Not interested. Won't count as done."), ("less", "Less like this", "Teaches me to skip similar ones.")]) }}</span>
+      <span class="brow" style="gap:14px">{% if own and c.actions[0].verb == 'plan' and day_menus[c.id] %}{{ day_menu('/cards/%d/act' % c.id, day_menus[c.id]) }}{% else %}<form method="post" action="/cards/{{ c.id }}/act"><input type="hidden" name="verb" value="{{ c.actions[0].verb if own else 'done' }}"><input type="hidden" name="arg" value="{{ (c.actions[0].arg or '') if own else '' }}"><input type="hidden" name="back" value="{{ here }}"><button type="submit">{{ c.actions[0].label if own else 'Done' }}</button></form>{% endif %}{{ dots(c, ns.more + [("good", "Good. More like this", "Counts as done. Teaches me to find more."), ("dismiss", "Dismiss", "Not interested. Won't count as done."), ("less", "Less like this", "Teaches me to skip similar ones.")]) }}</span>
     </div>
   {% endfor %}
   </div>

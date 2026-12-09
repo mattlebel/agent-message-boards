@@ -22,6 +22,7 @@ from app.db import utcnow
 from app.models import Card, Newsletter, Subject
 
 INK, MUTED, LINE, CANVAS, ACCENT, URGENT = "#15171a", "#5f646d", "#e2e2de", "#f4f4f2", "#0f5c4a", "#a4271b"
+CHG = "#8a6400"  # amber: something still to sort
 SERIF = "Newsreader, Georgia, 'Times New Roman', serif"
 SANS = "Inter, -apple-system, 'Segoe UI', Arial, sans-serif"
 
@@ -272,9 +273,11 @@ def _small_link(label: str, url: str) -> str:
 
 
 def _trip_box(session: Session, when: str) -> _TripBox:
-    """The next trip within 45 days: what to book, new ideas ("Add to Fri Jan 15", "To book only") and, when there
-    is one, the plan for today (morning) or tomorrow (evening). Its cards leave the other sections."""
-    from app import trips
+    """The next trip within 45 days: what to book, new ideas ("Add to trip" opens a page to pick the day, "To book
+    only") and, when there is one, the plan for today (morning) or tomorrow (evening, with tonight's hotel). Its
+    cards leave the other sections."""
+    from app import trip_sheet, trips
+    from app.models import TripItem
 
     trip = next((t for t in trips.upcoming(session, within_days=TRIP_BOX_DAYS) if t.start_date), None)
     if trip is None:
@@ -300,8 +303,16 @@ def _trip_box(session: Session, when: str) -> _TripBox:
         acts = c.actions or []
         plan = next((a for a in acts if a.get("verb") == "plan"), None)
         day = plan.get("arg") if plan else ""
-        note = (f"Idea for {datetime.strptime(day, '%Y-%m-%d'):%a %b %-d}" if day else "Idea · no day yet")
-        buttons = "".join(_button(a.get("label", ""), links.action_url(c.id, a["verb"], a.get("arg") or ""), a is plan, False)
+        item = session.get(TripItem, (c.how or {}).get("trip_item_id") or 0)
+        event = item is not None and item.kind == "event"
+        on = f"{datetime.strptime(day, '%Y-%m-%d'):%a %b %-d}" if day else ""
+        note = f"Event · {on}" if event and on else f"Idea · fits {on}" if on else "Idea · you pick the day on the board"
+        if any(a.get("verb") == "tobook" for a in acts):
+            note += " · needs tickets"
+        # "Add to trip" opens a page of the trip's days (no sign-in); you pick the day there
+        buttons = "".join(_button("Add to trip" if a is plan else a.get("label", ""),
+                                  links.action_url(c.id, "pick" if a is plan else a["verb"], "" if a is plan else a.get("arg") or ""),
+                                  a is plan, False)
                           for a in acts if a.get("verb") in ("plan", "tobook"))
         no = next((a for a in acts if a.get("verb") in ("mute", "dismiss")), {"verb": "dismiss", "label": "Not for us"})
         buttons = (buttons or _button("Thanks", links.action_url(c.id, "done"), True, False)) + _small_link(no["label"], links.action_url(c.id, no["verb"]))
@@ -313,6 +324,20 @@ def _trip_box(session: Session, when: str) -> _TripBox:
     start, end = trips._day0(trip.start_date), trips._day0(trip.end_date or trip.start_date)
     stops = trips.stops_for(session, trip)
     here = trips.stop_on(stops, day) if stops else None
+    # the evening email: where you sleep tonight, from the trip sheet ("Hyatt Regency Tokyo · night 2 of 4")
+    tonight = trip_sheet.night_stay(session, trip, trips.today()) if when == "tomorrow" else None
+    tonight_html = ""
+    if tonight:
+        if tonight["name"]:
+            name = (f'<a href="{_esc(tonight["url"])}" style="color:{INK};text-decoration:underline">{_esc(tonight["name"])}</a>'
+                    if tonight["url"] else _esc(tonight["name"]))
+            said = name + (f' <span style="color:{MUTED}">· night {tonight["k"]} of {tonight["n"]}</span>' if tonight["n"] > 1 else "")
+        else:
+            said = (f'<span style="color:{CHG}">{_esc(tonight["flag"])}</span> '
+                    f'<a href="{_esc(config.BASE_URL)}/trips/{trip.id}/day/{trips.today():%Y-%m-%d}" style="color:{ACCENT}">Add it</a>')
+        tonight_html = (f'<div style="border-top:1px solid {LINE};padding:10px 0;margin-top:2px;font:400 14.5px/1.45 {SANS};color:{INK}">'
+                        f'<span style="font:600 11px/1.3 {SANS};letter-spacing:.09em;text-transform:uppercase;color:{MUTED}">Tonight</span>'
+                        f'&nbsp; {said}</div>')
     plan_html = ""
     if lines or (start <= day <= end and here):
         label = ("Today" if when == "today" else "Tomorrow") + (f" · Day {(day - start).days + 1}" if start <= day <= end else "")
@@ -324,6 +349,7 @@ def _trip_box(session: Session, when: str) -> _TripBox:
         plan_html = (f'<div style="border-top:1px solid {LINE};padding-top:10px;margin-top:2px">'
                      f'<div style="font:600 11px/1.3 {SANS};letter-spacing:.09em;text-transform:uppercase;color:{MUTED};margin:0 0 6px">{_esc(label)}</div>'
                      f'<table role="presentation" cellpadding="0" cellspacing="0">{items}</table></div>')
+    plan_html = tonight_html + plan_html
     if not rows and not plan_html:
         return _TripBox()
     head = (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 8px"><tr>'

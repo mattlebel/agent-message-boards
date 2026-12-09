@@ -211,6 +211,8 @@ class TripStop(Base):
     start_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # first night
     end_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # last night
     stay: Mapped[str] = mapped_column(String(300), default="")
+    stay_url: Mapped[str] = mapped_column(Text, default="")  # the hotel's page (the trip sheet's Stay link)
+    stay_cost: Mapped[str] = mapped_column(String(80), default="")  # a night, as typed and tidied: "$210", "25,000 pts"
     source: Mapped[str] = mapped_column(String(20), default="manual")  # manual, email (stay from a confirmation)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -221,17 +223,30 @@ class TripItem(Base):
     __tablename__ = "trip_items"
     id: Mapped[int] = mapped_column(primary_key=True)
     trip_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)  # None = unsorted
-    # flight, hotel, reservation, event, idea, note; plan (a line in the day plan), tobook (on the To book list)
+    # flight, hotel, reservation, event, idea, note; plan (a line in the day plan), tobook (on the To book list);
+    # train, car, bus, ferry, travel (other travel) from the trip sheet or an uploaded plan
     kind: Mapped[str] = mapped_column(String(20), default="note")
     title: Mapped[str] = mapped_column(Text, default="")
     details: Mapped[str] = mapped_column(Text, default="")
     url: Mapped[str] = mapped_column(Text, default="")
     starts_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # travel: when it arrives
     source: Mapped[str] = mapped_column(String(20), default="manual")  # email, research, manual
     inbound_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     newsletter_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TripDay(Base):
+    """A day's notes on the trip sheet ("Suica on phone. Narita Express to Shinjuku.")."""
+
+    __tablename__ = "trip_days"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trip_id: Mapped[int] = mapped_column(Integer, index=True)
+    day: Mapped[datetime] = mapped_column(DateTime)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Race(Base):

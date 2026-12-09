@@ -17,6 +17,19 @@
       <p class="big">That link doesn't work anymore.</p>
       <p class="muted">Button links last 30 days. Everything is still on your Desk.</p>
       <a class="lk" href="/">Open the Desk</a>
+    {% elif state == 'pick' %}
+      <span class="kick">Add to {{ trip.name if trip else 'the trip' }}</span>
+      <p class="big">{{ card.title }}</p>
+      {% if source or card.body %}<p class="muted pk-sub">{% if source %}<a href="{{ source }}" target="_blank" rel="noopener noreferrer">{{ source | host }}</a>{% endif %}{% if source and card.body %} · {% endif %}{{ card.body | truncate(160) }}</p>{% endif %}
+      <h2 class="pk-q">Which day?</h2>
+      <div class="pk-grid">
+        {% for d in days %}<form method="post" action="/a/{{ d.token }}"><button type="submit" class="pk-d{% if d.date == suggested %} sug{% endif %}"><b>{{ d.label }}</b><span>{{ d.sub }}{% if d.date == suggested %} · fits best{% endif %}</span></button></form>{% endfor %}
+        <form method="post" action="/a/{{ none_token }}"><button type="submit" class="pk-d"><b>No day yet</b><span>pick later</span></button></form>
+      </div>
+      <div class="pk-foot">
+        <form method="post" action="/a/{{ no_token }}"><button class="linkbtn quiet" type="submit">{{ no_label }}</button></form>
+        {% if trip %}<a class="lk" href="/trips/{{ trip.id }}">Open the trip page</a>{% endif %}
+      </div>
     {% elif state == 'pending' %}
       <span class="kick">{{ card.title }}</span>
       <form method="post" action="{{ post_to or ('/a/' ~ token) }}" id="act">

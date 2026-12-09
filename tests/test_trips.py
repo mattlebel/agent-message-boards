@@ -78,7 +78,9 @@ def test_trips_end_to_end(monkeypatch):
                        source="research"))
 
     assert client.get("/trips").status_code == 200
-    page = client.get(f"/trips/{trip_id}")
+    page = client.get(f"/trips/{trip_id}")  # the sheet: bookings on their days; ideas wait on the Ideas tab
+    assert page.status_code == 200 and "Park Hyatt Kyoto" in page.text and "Kyoto Marathon expo" not in page.text
+    page = client.get(f"/trips/{trip_id}?view=days")
     assert page.status_code == 200 and "Park Hyatt Kyoto" in page.text and "Kyoto Marathon expo" in page.text
     client.post(f"/trip-items/{loose_id}/assign", data={"trip_id": trip_id}, follow_redirects=False)
 
@@ -132,7 +134,7 @@ def test_trip_finds_become_cards(monkeypatch):
         assert book.actions[1]["label"].startswith("Remind me ") and book.actions[1]["arg"] == book.how["facts"][1].split(": ")[1]
         assert "For all three." in book.body and book.how["sources"] == ["https://sumo.example/tickets"]
         assert book.how["reasons"] == leader.TRIP_REASONS and book.expires_at.strftime("%Y-%m-%d") == "2027-01-12"
-        assert idea.actions == [{"verb": "plan", "label": "Add to plan", "arg": ""}, {"verb": "mute", "label": "Not for us"}]
+        assert idea.actions == [{"verb": "plan", "label": "Add to trip", "arg": ""}, {"verb": "mute", "label": "Not for us"}]
         assert idea.expires_at == trip.end_date and idea.how["trip_item_id"] and book.how["trip_item_id"]
 
         # the next run doesn't repeat what's already on the trip

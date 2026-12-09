@@ -41,7 +41,7 @@ def _idea(s, trip, title, day=None, needs_booking=False, card=True):
     s.flush()
     c = None
     if card:
-        actions = ([{"verb": "plan", "label": f"Add to {day:%a %b %-d}" if day else "Add to plan", "arg": f"{day:%Y-%m-%d}" if day else ""}]
+        actions = ([{"verb": "plan", "label": "Add to trip", "arg": f"{day:%Y-%m-%d}" if day else ""}]
                    + ([{"verb": "tobook", "label": "To book only"}] if needs_booking else [])
                    + [{"verb": "mute", "label": "Not for us"}])
         c = cards.propose(s, key=cards.subject_key("trips", str(trip.id), title), area="trips", kind="fyi", title=title,
@@ -78,10 +78,12 @@ def test_stops_and_days():
         mid = museum.id
         assert "Lisbon" in trips.stops_text(stops) and museum.kind == "plan" and museum.starts_at is None
 
-    page = client.get(f"/trips/{tid}").text
-    assert 'class="route"' in page and "DAY 1" in page and "Lisbon → Porto" in page and "Hotel Ribeira" in page
-    assert "FROM EMAIL" in page
-    assert "Dinner at a tasca" in page and "No day yet" in page and "Ask the board about this trip" in page
+    page = client.get(f"/trips/{tid}").text  # opens on the sheet
+    assert 'class="route"' in page and 'class="sheet"' in page and "Lisbon → Porto" in page and "Hotel Ribeira" in page
+    assert "FROM EMAIL" in page and "Dinner at a tasca" in page and "1 plan line with no day yet" in page
+    assert "Ask the board about this trip" in page and "Download CSV" in page
+    page = client.get(f"/trips/{tid}?view=days").text
+    assert "DAY 1" in page and "Lisbon → Porto" in page and "Dinner at a tasca" in page and "No day yet" in page
     client.post(f"/trip-items/{mid}/move", data={"day": f"{start + timedelta(days=1):%Y-%m-%d}"})
     with session_scope() as s:
         assert s.get(TripItem, mid).starts_at == start + timedelta(days=1)
@@ -111,8 +113,10 @@ def test_add_to_day_and_to_book():
         ids = fado.id, fado_card.id, tram.id, tram_card.id, pick.id
     fado_id, fado_cid, tram_id, tram_cid, pick_id = ids
 
-    page = client.get(f"/trips/{tid}").text
-    assert "IDEA FOR THIS DAY" in page and f"Add to {day:%a %b %-d}" in page and "To book only" in page
+    page = client.get(f"/trips/{tid}?view=days").text
+    assert "IDEA FOR THIS DAY" in page and "Add to plan" in page and "To book only" in page
+    assert "PORTUGAL TEST · PICK A DAY" in page and f'value="{day:%Y-%m-%d}"><input type="hidden" name="back"' in page
+    assert f'<button type="submit" role="menuitem" class="sug" title="Fits this day best"><span>{day:%a %b %-d}</span>' in page
     assert f'action="/cards/{fado_cid}/act"' in page  # through the card, so Desk and email agree
     ideas = client.get(f"/trips/{tid}?tab=ideas").text
     assert "Add to plan" in ideas and f'action="/trip-items/{pick_id}/act"' in ideas
@@ -187,10 +191,12 @@ def test_booked_it_puts_it_in_the_plan_and_desk_row():
     with session_scope() as s:
         assert s.get(TripItem, iid).kind == "event"
 
-    # the Desk's Worth knowing row shows the idea's own first button instead of Done
+    # the Desk's Worth knowing row shows "Add to trip ▾", a menu of the trip's days, instead of Done
     worth = client.get("/?tab=worth").text
-    assert f"Add to {trips.today() + timedelta(days=20):%a %b %-d}" in worth and "To book only" not in worth
-    assert f'action="/cards/{idea_id}/act"' in worth
+    first = trips.today() + timedelta(days=20)
+    assert "Add to trip" in worth and "PORTUGAL TEST · PICK A DAY" in worth and "To book only" not in worth
+    assert f'class="sug" title="Fits this day best"><span>{first:%a %b %-d}</span><small>Day 1</small>' in worth
+    assert "No day yet" in worth and f'action="/cards/{idea_id}/act"' in worth
     with session_scope() as s:
         _wipe(s)
 
@@ -214,7 +220,8 @@ def test_trip_box_in_both_emails():
         subject, html = emails.daily(s, send=False)
         assert "Portugal test" in html and "tomorrow" in html and "Trip page" in html
         assert "Book a river cruise" in html and "book by Jan 2" in html and "Booked it" in html
-        assert "Ginjinha bar" in html and "Add to " in html and "To book only" in html and "Not for us" in html
+        assert "Ginjinha bar" in html and "Add to trip" in html and "To book only" in html and "Not for us" in html
+        assert f"Idea · fits {trip.start_date:%a %b %-d} · needs tickets" in html
         assert "Tomorrow · Day 1" in html and "7:05 AM" in html and "TP 218 BOS-LIS" in html
         assert html.index("Portugal test") < html.index("Sign up for the 10K")  # the box comes first
         assert html.count("Book a river cruise") == 1  # not repeated under Decisions

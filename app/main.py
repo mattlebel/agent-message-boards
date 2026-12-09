@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import (config, emailer, ingest, jobs, llm, ops, races, reading, settings_store, strava, style, travel,
-                 trip_plans, trips, wallet, youtube)
+                 trip_plans, trip_sheet, trips, wallet, youtube)
 from app.auth import (
     LoginRequired, can_send_link, current_user, email_allowed, make_login_token, peek_login_token,
     redeem_login_token, require_user, safe_next,
@@ -107,6 +107,7 @@ templates.env.globals["config"] = config
 templates.env.filters["amex_store"] = lambda card, subj=None: __import__("app.cos.cards", fromlist=["x"]).amex_offer_store(card, subj)
 templates.env.filters["qday"] = lambda day: f"{datetime.strptime(day, '%Y-%m-%d'):%a %b %-d}" if day else ""
 templates.env.filters["action_word"] = lambda verb: __import__("app.cos.cards", fromlist=["x"]).ACTION_WORDS.get(verb, verb or "")
+templates.env.filters["urls"] = lambda text: re.findall(r"https?://[^\s<>\"')\]]+", text or "")[:3]
 templates.env.filters["host"] = lambda url: (__import__("urllib.parse", fromlist=["x"]).urlparse(url or "").hostname or url or "").removeprefix("www.")
 
 
@@ -625,8 +626,15 @@ def trips_add(request: Request, background: BackgroundTasks, name: str = Form(..
     return back(f"/trips/{trip.id}")
 
 
+def _sheet_ctx(session: Session, trip: Trip) -> dict:
+    """What the trip sheet partial (_trip_sheet.html) needs, for the page and for a cell saved in place."""
+    return {"trip": trip, "sh": trip_sheet.sheet(session, trip), "ts": trip_sheet,
+            "travel_choices": trip_sheet.TRAVEL_CHOICES, "tags": trip_sheet.TRAVEL_TAGS, "tag_kinds": trips.TAG_KINDS,
+            "kind_labels": trips.KIND_LABELS, "time_label": trips.time_label, "line_time": trips.line_time}
+
+
 @app.get("/trips/{trip_id}", response_class=HTMLResponse)
-def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(require_user),
+def trip_page(request: Request, trip_id: int, tab: str = "days", view: str = "sheet", user=Depends(require_user),
               session: Session = Depends(get_session)):
     from app.models import Subject
 
@@ -634,6 +642,8 @@ def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(re
     if trip is None:
         raise HTTPException(404)
     tab = tab if tab in ("days", "book", "ideas", "notes") else "days"
+    view = "days" if view == "days" else "sheet"
+    sheet_ctx = _sheet_ctx(session, trip) if tab == "days" and view == "sheet" else {}
     reviews = []
     if tab == "notes" and trip.destination:
         wanted = [trip.destination] + [p.strip() for p in trip.destination.split(",") if p.strip()]
@@ -644,7 +654,9 @@ def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(re
     on_days = {d["date"] for d in day_list}
     last = stops[-1].end_date if stops else None
     next_start = last + timedelta(days=1) if last else (trip.start_date if not stops else None)
-    return render(request, "trip.html", trip=trip, tab=tab, items=trips.items_for(session, trip), reviews=reviews,
+    ctx = {k: sheet_ctx[k] for k in ("sh", "ts", "travel_choices", "tags") if k in sheet_ctx}
+    return render(request, "trip.html", trip=trip, tab=tab, view=view, **ctx, pick_days=trips.day_choices(session, trip),
+                  items=trips.items_for(session, trip), reviews=reviews,
                   stops=stops, next_start=next_start, here_stop=trips.stop_on(stops, trips.today()) if stops else None, days=day_list,
                   unplaced=[r for r in trips.plan_lines(session, trip) if trips._day0(r.starts_at) not in on_days],
                   ideas=trips.ideas_for(session, trip), to_book=book,
@@ -652,7 +664,7 @@ def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(re
                   tasks=trips.tasks_for(session, trip), task_plan=trips.task_plan, task_picks=trips.task_picks,
                   countdown=trips.countdown, when_label=trips.when_label, time_label=trips.time_label,
                   line_time=trips.line_time, stop_dates=trips.stop_dates, kind_labels=trips.KIND_LABELS,
-                  booking_kinds=trips.BOOKING_KINDS, needs_booking=trips.NEEDS_BOOKING,
+                  booking_kinds=trips.BOOKING_KINDS, tag_kinds=trips.TAG_KINDS, needs_booking=trips.NEEDS_BOOKING,
                   plan_notice=trip_plans.notice(session, trip.id), plan_summary=trip_plans.summary,
                   had_plan=trip_plans.latest_added(session, trip.id) is not None,
                   area_label=lambda a: cos_cards.AREA_LABELS.get(a or "other", ""), nav="trips")
@@ -660,6 +672,67 @@ def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(re
 
 def _trip_back(trip_id: int, tab: str = "days") -> RedirectResponse:
     return back(f"/trips/{trip_id}" + (f"?tab={tab}" if tab != "days" else ""))
+
+
+def _local_back(url: str, fallback: str) -> str:
+    return url if url.startswith("/") and not url.startswith("//") else fallback
+
+
+@app.get("/trips/{trip_id}/day/{iso}", response_class=HTMLResponse)
+def trip_day_page(request: Request, trip_id: int, iso: str, user=Depends(require_user),
+                  session: Session = Depends(get_session)):
+    """One day of the sheet as a form: what a phone opens from the day's card."""
+    trip = session.get(Trip, trip_id)
+    if trip is None:
+        raise HTTPException(404)
+    try:
+        day = trip_sheet.parse_day(trip, iso)
+    except trip_sheet.SheetError:
+        raise HTTPException(404)
+    ctx = _sheet_ctx(session, trip)
+    rows = ctx["sh"]["rows"]
+    i = next(n for n, r in enumerate(rows) if r["date"] == day)
+    return render(request, "trip_day.html", **ctx, r=rows[i], prev=rows[i - 1] if i else None,
+                  next=rows[i + 1] if i + 1 < len(rows) else None, nav="trips")
+
+
+@app.post("/trips/{trip_id}/day/{iso}")
+async def trip_day_save(request: Request, trip_id: int, iso: str, user=Depends(require_user),
+                        session: Session = Depends(get_session)):
+    """Save a cell of the sheet, or a whole day from the phone form. From app.js it answers with the sheet redrawn."""
+    from fastapi.responses import JSONResponse
+
+    trip = session.get(Trip, trip_id)
+    if trip is None:
+        raise HTTPException(404)
+    form = await request.form()
+    fetch = request.headers.get("x-requested-with") == "fetch"
+    fallback = f"/trips/{trip_id}#d-{iso}"
+    try:
+        day = trip_sheet.save_day(session, trip, iso, form)
+    except trip_sheet.SheetError as e:
+        session.rollback()
+        if fetch:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        flash(request, str(e))
+        return back(f"/trips/{trip_id}/day/{iso}" if form.get("cell") == "day" else _local_back(form.get("back") or "", fallback))
+    session.commit()
+    message = f"Saved {day:%a %b %-d}."
+    if fetch:
+        html = templates.get_template("_trip_sheet.html").render(**_sheet_ctx(session, trip))
+        return JSONResponse({"html": html, "message": message})
+    flash(request, message)
+    return back(_local_back(form.get("back") or "", fallback))
+
+
+@app.get("/trips/{trip_id}/sheet.csv")
+def trip_sheet_csv(trip_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+    trip = session.get(Trip, trip_id)
+    if trip is None:
+        raise HTTPException(404)
+    name = re.sub(r"[^A-Za-z0-9]+", "-", trip.name).strip("-").lower() or "trip"
+    return Response(trip_sheet.csv_text(session, trip), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
 
 
 @app.post("/trips/{trip_id}/stops")

@@ -440,8 +440,8 @@ def trip_finds(session: Session, trip, found: list, rows: list | None = None) ->
             actions = [{"verb": "done", "label": "Booked it"}, later, {"verb": "mute", "label": "Not for us"}]
         elif item is not None:
             day = item.starts_at
-            actions = ([{"verb": "plan", "label": f"Add to {day:%a %b %-d}" if day else "Add to plan",
-                         "arg": f"{day:%Y-%m-%d}" if day else ""}]
+            # "Add to trip" opens a menu of the trip's days (an email opens a page of them); arg is the day it fits
+            actions = ([{"verb": "plan", "label": "Add to trip", "arg": f"{day:%Y-%m-%d}" if day else ""}]
                        + ([{"verb": "tobook", "label": "To book only"}] if trips.NEEDS_BOOKING in (item.details or "") else [])
                        + [{"verb": "mute", "label": "Not for us"}])
         else:

@@ -1,0 +1,163 @@
+{# The trip sheet (app/trip_sheet.py): a row a day on a laptop, a card a day on a phone. Each cell is a <details>:
+   its summary is what you see, its form the editor. Without JavaScript the editor opens in the cell and posts the
+   page; app.js turns it into a popover that saves in place (Enter saves and moves down, Tab moves right). #}
+{% set base = '/trips/%d/day/' % trip.id %}
+{% set back = '/trips/%d' % trip.id %}
+
+{% macro travel_when(t) -%}
+{{ time_label(t.starts_at) }}{% if t.ends_at %}{{ ' → ' if time_label(t.starts_at) else 'Arrives ' }}{{ time_label(t.ends_at) }}{% if t.starts_at and t.ends_at.date() != t.starts_at.date() %} next day{% endif %}{% endif %}
+{%- endmacro %}
+
+{% macro buttons(remove_name='', remove_label='') -%}
+<div class="pb"><button class="b pri" type="submit">Save</button><button class="b" type="button" data-cancel>Cancel</button>{% if remove_name %}<button class="linkbtn danger" type="submit" name="{{ remove_name }}" value="1" formnovalidate>{{ remove_label }}</button>{% endif %}<span class="perr" role="alert"></span></div>
+{%- endmacro %}
+
+{% macro nights_select(r) -%}
+{% if r.open_nights | length > 1 %}
+<label>Nights <select name="s_last">{% for d in r.open_nights %}<option value="{{ d.strftime('%Y-%m-%d') }}">{% if loop.first %}1 night: {{ d.strftime('%a %b %-d') }}{% else %}{{ loop.index }} nights: to {{ d.strftime('%a %b %-d') }}{% endif %}</option>{% endfor %}</select></label>
+{% else %}<input type="hidden" name="s_last" value="{{ r.iso }}">{% endif %}
+{%- endmacro %}
+
+{% macro travel_form(r, t) -%}
+{% set dk = 'flight' if (r.n == 1 or r.night_note == 'Last day') else 'train' %}
+<form method="post" action="{{ base }}{{ r.iso }}">
+<input type="hidden" name="cell" value="travel"><input type="hidden" name="back" value="{{ back }}">
+<input type="hidden" name="t_count" value="1"><input type="hidden" name="t0_id" value="{{ t.id if t else '' }}">
+<fieldset class="chips"><legend>How</legend>
+{% for k, label in travel_choices %}<label><input type="radio" name="t0_kind" value="{{ k }}" {% if (t and t.kind == k) or (not t and k == dk) %}checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
+</fieldset>
+<label>What <input name="t0_title" value="{{ t.title if t else '' }}" maxlength="500" placeholder="{{ 'Airline, flight number and route' if dk == 'flight' else 'Where from and to' }}" autocomplete="off" data-first {% if not t %}required{% endif %}></label>
+<div class="two"><label>Leaves <input type="time" name="t0_time" value="{{ ts.hhmm(t.starts_at) if t else '' }}"></label><label>Arrives <input type="time" name="t0_arrives" value="{{ ts.hhmm(t.ends_at) if t else '' }}"></label></div>
+<label>Link <input name="t0_url" value="{{ t.url if t else '' }}" placeholder="Ticket or booking page, optional" autocomplete="off"></label>
+{% if not t %}<p class="hint">Or forward the confirmation to travel-planning@ and it fills this in.</p>{% endif %}
+{{ buttons('t0_remove' if t else '', 'Remove') }}
+</form>
+{%- endmacro %}
+
+{% macro stay_form(r, focus) -%}
+<form method="post" action="{{ base }}{{ r.iso }}">
+<input type="hidden" name="cell" value="{{ focus }}"><input type="hidden" name="back" value="{{ back }}">
+{% if not r.stop %}<label>City <input name="s_city" required maxlength="120" placeholder="City" autocomplete="off" {% if focus != 'cost' %}data-first{% endif %}></label>{% endif %}
+<label>Hotel name <input name="s_name" value="{{ r.stay.name if r.stay else '' }}" maxlength="300" placeholder="The hotel's name" autocomplete="off" {% if focus == 'stay' and r.stop %}data-first{% endif %}></label>
+<label>Link <input name="s_url" value="{{ r.stay.url if r.stay else '' }}" placeholder="The hotel's page, optional" autocomplete="off"></label>
+<label>Cost per night <input name="s_cost" value="{{ r.stay.cost if r.stay else '' }}" maxlength="80" placeholder="$210" autocomplete="off" {% if focus == 'cost' %}data-first{% endif %}><small>Type it how you'd say it: $210, ¥58,000 or 30k pts</small></label>
+{% if r.stop and r.stay.n > 1 %}
+<fieldset class="nights"><legend>Nights</legend>
+<label><input type="radio" name="s_scope" value="all" checked>{{ 'Both nights' if r.stay.n == 2 else 'All %d nights' % r.stay.n }} in {{ r.stop.city }}, {{ r.stay.range }}</label>
+<label><input type="radio" name="s_scope" value="only">Only {{ r.label }}</label>
+</fieldset>
+{% elif not r.stop %}{{ nights_select(r) }}{% endif %}
+{{ buttons('s_clear' if r.stay and (r.stay.name or r.stay.cost or r.stay.url) else '', 'Remove hotel') }}
+</form>
+{%- endmacro %}
+
+{% macro corner() -%}<svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v7a3 3 0 0 0 3 3h11"/><path d="M15 10l4 4-4 4"/></svg>{%- endmacro %}
+
+<div data-sheet>
+{% if sh.gaps %}
+<div class="sh-gaps">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4"/><path d="M12 17.5v.01"/></svg>
+  <span class="lg"><b>{{ sh.gaps | length }} thing{{ 's' if sh.gaps | length != 1 }} to sort:</b> {% for g in sh.gaps %}<a href="#c-{{ g.iso }}-{{ g.col }}" data-open>{{ g.text }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>
+  <span class="sm"><b>{{ sh.gaps | length }} to sort:</b> {% for g in sh.gaps %}<a href="{{ base }}{{ g.iso }}">{{ g.short }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>
+</div>
+{% endif %}
+{% if not sh.has_stops %}<p class="small muted sh-note">Type a city into a Where cell (or add them under Cities and stays) and the sheet shows which nights still need a hotel.</p>{% endif %}
+
+<div class="sh-wrap"><table class="sheet">
+<thead><tr><th scope="col" class="c-day">Day</th><th scope="col" class="c-where">Where</th><th scope="col" class="c-travel">Travel</th><th scope="col" class="c-stay">Stay</th><th scope="col" class="c-cost">Per night</th><th scope="col" class="c-plan">Plan</th><th scope="col" class="c-notes">Notes</th></tr></thead>
+<tbody>
+{% for r in sh.rows %}
+<tr id="d-{{ r.iso }}" data-iso="{{ r.iso }}" class="{% if r.new_stay and not loop.first %}ns{% endif %}">
+<td class="c-day"><b>{{ r.label }}</b><small>Day {{ r.n }}</small></td>
+
+<td id="c-{{ r.iso }}-where" data-col="where">
+<details class="cell"><summary aria-label="Where, {{ r.label }}">{% if r.place %}{{ r.place }}{% else %}<span class="add">+ City</span>{% endif %}</summary>
+<div class="pop"><form method="post" action="{{ base }}{{ r.iso }}">
+<input type="hidden" name="cell" value="where"><input type="hidden" name="back" value="{{ back }}">
+<label>City <input name="s_city" value="{{ r.stop.city if r.stop else '' }}" required maxlength="120" placeholder="City" autocomplete="off" data-first></label>
+{% if r.stop %}<p class="hint">Where you sleep {{ r.stay.range }}{% if r.stay.n > 1 %} ({{ r.stay.n }} nights){% endif %}. Dates change under Cities and stays.</p>{% else %}{{ nights_select(r) }}{% endif %}
+{{ buttons() }}
+</form></div></details>
+</td>
+
+<td id="c-{{ r.iso }}-travel" data-col="travel">
+{% for t in r.arrivals %}<span class="arr">Arrives {{ time_label(t.ends_at) }}{% if not r.travel %} · {{ t.title | truncate(36) }}{% endif %}</span>{% endfor %}
+{% for t in r.travel %}
+<details class="cell"><summary aria-label="Travel: {{ t.title }}"><span class="k">{{ tags[t.kind] }}</span>{{ t.title }}{% set w = travel_when(t) %}{% if w or t.source == 'email' %}<span class="m">{{ w }}{% if t.source == 'email' %}{{ ' · ' if w }}from email{% endif %}</span>{% endif %}</summary>
+<div class="pop">{{ travel_form(r, t) }}</div></details>
+{% endfor %}
+<details class="cell{% if r.travel %} more{% endif %}{% if r.gap_travel %} gapcell{% endif %}"><summary aria-label="Add travel, {{ r.label }}">{% if r.gap_travel %}<span class="gap">{{ r.gap_travel }}</span><span class="gapadd">+ Add</span>{% else %}<span class="add">+ {{ 'More travel' if r.travel else 'Add travel' }}</span>{% endif %}</summary>
+<div class="pop">{{ travel_form(r, None) }}</div></details>
+</td>
+
+<td id="c-{{ r.iso }}-stay" data-col="stay" class="{% if r.gap_stay %}gapcell{% endif %}">
+<details class="cell"><summary aria-label="Stay, {{ r.label }}">
+{%- if r.stay and r.stay.name -%}
+  {%- if r.stay.first -%}<span class="hn">{{ r.stay.name }}</span><span class="m">{{ r.stay.range }}{% if r.stay.n > 1 %} · {{ r.stay.n }} nights{% endif %}{% if r.stay.from_email %} · from email{% endif %}</span>
+  {%- else -%}<span class="m cont">{{ corner() }}night {{ r.stay.k }} of {{ r.stay.n }}</span>{%- endif -%}
+{%- elif r.gap_stay -%}<span class="gap">{{ r.gap_stay }}</span><span class="gapadd">+ Add</span>
+{%- elif r.night_note -%}<span class="m">{{ r.night_note }}</span>
+{%- else -%}<span class="add">+ Add hotel</span>{%- endif -%}
+</summary>
+<div class="pop">{{ stay_form(r, 'stay') }}</div></details>
+{% if r.stay and r.stay.first and r.stay.url %}<a class="ext" href="{{ r.stay.url }}" target="_blank" rel="noopener noreferrer" title="Open the hotel's page" aria-label="Open {{ r.stay.name }}'s page"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>{% endif %}
+</td>
+
+<td id="c-{{ r.iso }}-cost" data-col="cost">
+<details class="cell"><summary aria-label="Cost per night, {{ r.label }}">
+{%- if r.stay and r.stay.first and r.stay.cost -%}{{ r.stay.cost }}{% if r.stay.total %}<span class="m">{{ r.stay.total }} for {{ r.stay.n }}</span>{% endif %}
+{%- elif r.stay and not r.stay.first -%}<span class="blank"></span>
+{%- else -%}<span class="add">+ Add</span>{%- endif -%}
+</summary>
+<div class="pop">{{ stay_form(r, 'cost') }}</div></details>
+</td>
+
+<td id="c-{{ r.iso }}-plan" data-col="plan">
+<details class="cell"><summary aria-label="Plan, {{ r.label }}">{% for p in r.plan %}<span class="pln">{% if line_time(p) %}<i>{{ line_time(p) }}</i> {% endif %}{% if p.kind in tag_kinds %}<span class="k">{{ kind_labels[p.kind] | upper }}</span>{% endif %}{{ p.title }}</span>{% else %}<span class="add">+ Add plan</span>{% endfor %}</summary>
+<div class="pop"><form method="post" action="{{ base }}{{ r.iso }}">
+<input type="hidden" name="cell" value="plan"><input type="hidden" name="back" value="{{ back }}">
+<input type="hidden" name="p_count" value="{{ r.plan | length + 1 }}">
+{% for p in r.plan %}<div class="pline"><input type="hidden" name="p{{ loop.index0 }}_id" value="{{ p.id }}"><input type="time" name="p{{ loop.index0 }}_time" value="{{ ts.hhmm(p.starts_at) }}" aria-label="Time"><input name="p{{ loop.index0 }}_title" value="{{ p.title }}" maxlength="500" aria-label="Plan line" autocomplete="off" {% if loop.first %}data-first{% endif %}></div>{% endfor %}
+<div class="pline"><input type="time" name="p{{ r.plan | length }}_time" aria-label="Time for a new line"><input name="p{{ r.plan | length }}_title" maxlength="500" placeholder="{{ 'Add another' if r.plan else 'Dinner near the hotel' }}" aria-label="New plan line" autocomplete="off" {% if not r.plan %}data-first{% endif %}></div>
+<p class="hint">Clear a line to take it off. Ideas for the trip are on the Ideas tab.</p>
+{{ buttons() }}
+</form></div></details>
+</td>
+
+<td id="c-{{ r.iso }}-notes" data-col="notes">
+<details class="cell"><summary aria-label="Notes, {{ r.label }}">{% if r.notes %}<span class="nt">{{ r.notes }}</span>{% else %}<span class="add">+ Add notes</span>{% endif %}</summary>
+<div class="pop pop-r"><form method="post" action="{{ base }}{{ r.iso }}">
+<input type="hidden" name="cell" value="notes"><input type="hidden" name="back" value="{{ back }}">
+<label>Notes for {{ r.label }}<textarea name="notes" rows="4" maxlength="4000" data-first>{{ r.notes }}</textarea></label>
+<p class="hint">Enter saves · Shift+Enter for a new line</p>
+{{ buttons() }}
+</form></div></details>
+{% for u in r.notes | urls %}<a class="nlink" href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ u | host }} ↗</a>{% endfor %}
+</td>
+</tr>
+{% endfor %}
+</tbody>
+<tfoot><tr>
+<td>{{ sh.days }} day{{ 's' if sh.days != 1 }}</td>
+<td>{{ sh.count.nights }} night{{ 's' if sh.count.nights != 1 }}</td>
+<td>{{ sh.count.legs }} leg{{ 's' if sh.count.legs != 1 }}{% if sh.count.travel_gaps %}<small>{{ sh.count.travel_gaps }} to add</small>{% endif %}</td>
+<td>{% if sh.count.need_hotel %}{{ sh.count.with_hotel }} of {{ sh.count.need_hotel }} nights<small>have a hotel</small>{% endif %}</td>
+<td>{% for t in sh.totals %}<span class="tot">{{ t }}</span>{% else %}<small>No costs yet</small>{% endfor %}</td>
+<td>{{ sh.count.plans }} plan{{ 's' if sh.count.plans != 1 }}</td>
+<td></td>
+</tr></tfoot>
+</table></div>
+
+<div class="sh-cards">
+{% for r in sh.rows %}
+<article class="dcard" id="m-{{ r.iso }}">
+  <div class="dh"><h3>{{ r.label }} <span>· Day {{ r.n }}</span></h3><span class="dpl">{{ r.place }}</span></div>
+  {% if r.travel or r.arrivals or r.gap_travel %}<div class="f"><span class="fl">TRAVEL</span><span>{% for t in r.arrivals %}<span class="blk m">Arrives {{ time_label(t.ends_at) }}{% if not r.travel %} · {{ t.title | truncate(40) }}{% endif %}</span>{% endfor %}{% for t in r.travel %}<span class="blk"><span class="k">{{ tags[t.kind] }}</span>{{ t.title }}{% set w = travel_when(t) %}{% if w %}, {{ w }}{% endif %}</span>{% endfor %}{% if r.gap_travel %}<span class="blk gap">{{ r.gap_travel }}</span>{% endif %}</span></div>{% endif %}
+  <div class="f"><span class="fl">STAY</span><span>{% if r.stay and r.stay.name and not r.stay.first %}<span class="m">{{ r.stay.name }}, night {{ r.stay.k }} of {{ r.stay.n }}</span>{% elif r.stay and r.stay.name %}{% if r.stay.url %}<a class="hn" href="{{ r.stay.url }}" target="_blank" rel="noopener noreferrer">{{ r.stay.name }}</a>{% else %}<b class="hn">{{ r.stay.name }}</b>{% endif %}<small>{% if r.stay.n > 1 %}Night 1 of {{ r.stay.n }}{% endif %}{% if r.stay.cost %}{{ ' · ' if r.stay.n > 1 }}{{ r.stay.cost }} a night{% endif %}</small>{% elif r.gap_stay %}<span class="gap">{{ r.gap_stay }}</span>{% else %}<span class="m">{{ r.night_note or 'Not set' }}</span>{% endif %}</span></div>
+  {% if r.plan %}<div class="f"><span class="fl">PLAN</span><span>{% for p in r.plan %}<span class="blk">{% if line_time(p) %}<span class="m">{{ line_time(p) }}</span> {% endif %}{{ p.title }}</span>{% endfor %}</span></div>{% endif %}
+  {% if r.notes %}<div class="f"><span class="fl">NOTES</span><span class="nt">{{ r.notes }}</span></div>{% endif %}
+  <a class="edit" href="{{ base }}{{ r.iso }}" aria-label="Edit {{ r.label }}"></a>
+</article>
+{% endfor %}
+</div>
+</div>

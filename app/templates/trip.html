@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import cos_card, inplace_ui, plan_drop with context %}
+{% from "macros.html" import cos_card, day_menu, inplace_ui, plan_drop with context %}
 {% block title %}{{ trip.name }}{% endblock %}
 
 {% macro idea_box(i, mark) -%}
@@ -11,7 +11,8 @@
   <p>{% if i.item.url %}<a href="{{ i.item.url }}" target="_blank" rel="noopener noreferrer">{{ i.item.title }}</a>{% else %}{{ i.item.title }}{% endif %}</p>
   {% if details %}<small>{{ details }}</small>{% endif %}
   <div class="brow">
-    <form method="post" action="{{ act }}"><input type="hidden" name="verb" value="plan"><input type="hidden" name="arg" value="{{ i.day.strftime('%Y-%m-%d') if i.day else '' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b pri" type="submit">{{ i.label }}</button></form>
+    {% if pick_days %}{{ day_menu(act, {'trip': trip, 'days': pick_days, 'suggested': i.day.strftime('%Y-%m-%d') if i.day else ''}, 'Add to plan', True) }}
+    {% else %}<form method="post" action="{{ act }}"><input type="hidden" name="verb" value="plan"><input type="hidden" name="arg" value=""><input type="hidden" name="back" value="{{ here }}"><button class="b pri" type="submit">Add to plan</button></form>{% endif %}
     {% if i.needs_booking %}<form method="post" action="{{ act }}"><input type="hidden" name="verb" value="tobook"><input type="hidden" name="back" value="{{ here }}"><button class="b" type="submit">To book only</button></form>{% endif %}
     <form method="post" action="{{ act }}"><input type="hidden" name="verb" value="{{ 'mute' if i.card else 'dismiss' }}"><input type="hidden" name="back" value="{{ here }}"><button class="b" type="submit">Not for us</button></form>
   </div>
@@ -22,13 +23,13 @@
 {% macro line(r, show_date=False) -%}
 <div class="ln {% if r.kind == 'plan' %}hl{% endif %}" data-item>
   <i>{% if show_date and r.starts_at %}{{ when_label(r.starts_at) }}{% else %}{{ line_time(r) }}{% endif %}</i>
-  <span>{% if r.kind in booking_kinds or r.kind == 'train' %}<span class="k">{{ kind_labels[r.kind] | upper }}</span>{% endif %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</span>
+  <span>{% if r.kind in tag_kinds %}<span class="k">{{ kind_labels[r.kind] | upper }}</span>{% endif %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</span>
   <form method="post" action="/trip-items/{{ r.id }}/act"><input type="hidden" name="verb" value="dismiss"><input type="hidden" name="back" value="{{ here }}"><button class="x" type="submit" title="Remove from the plan" aria-label="Remove {{ r.title }}">×</button></form>
 </div>
 {%- endmacro %}
 
 {% block content %}
-<div class="trip-page">
+<div class="trip-page{% if tab == 'days' and view == 'sheet' and days %} wide{% endif %}">
 <p class="crumb"><a href="/trips">Trips</a> › {{ trip.name }}</p>
 <div class="trip-head"><h2>{{ trip.name }}</h2><span class="pill">{{ countdown(trip) }}</span></div>
 <p class="sub">{% if trip.destination %}{{ trip.destination }} · {% endif %}{{ when_label(trip.start_date) }}{% if trip.end_date and trip.end_date != trip.start_date %} to {{ when_label(trip.end_date) }}{% endif %}</p>
@@ -134,7 +135,21 @@
 </nav>
 
 {% if tab == 'days' %}
-  {% if not days %}<p class="empty">Add the trip's dates (Notes › Edit trip) to see it day by day.</p>{% endif %}
+  {% if not days %}<p class="empty">Add the trip's dates (Notes › Edit trip) to see it day by day.</p>
+  {% else %}
+  <div class="sh-bar">
+    <span class="sh-left">
+      <nav class="seg" aria-label="View"><a href="/trips/{{ trip.id }}" {% if view == 'sheet' %}aria-current="page"{% endif %}>Sheet</a><a href="/trips/{{ trip.id }}?view=days" {% if view == 'days' %}aria-current="page"{% endif %}>Day by day</a></nav>
+      {% if view == 'sheet' %}<span class="sh-hint">Click any cell to edit. Tab moves right, Enter saves.</span>{% endif %}
+    </span>
+    {% if view == 'sheet' and sh.totals %}<span class="sh-tot">{{ sh.totals | join(' · ') }}</span>{% endif %}
+    <a class="sh-csv" href="/trips/{{ trip.id }}/sheet.csv" download><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>Download CSV</a>
+  </div>
+  {% endif %}
+  {% if days and view == 'sheet' %}
+  {% include "_trip_sheet.html" %}
+  {% if unplaced %}<p class="small muted sh-note">{{ unplaced | length }} plan line{{ 's' if unplaced | length != 1 }} with no day yet: <a href="/trips/{{ trip.id }}?view=days">place {{ 'them' if unplaced | length != 1 else 'it' }} in Day by day</a>.</p>{% endif %}
+  {% else %}
   {% if unplaced %}
   <div class="day" data-unplaced>
     <div class="dl">PLAN<b>No day yet</b></div>
@@ -165,6 +180,7 @@
     </div>
   </div>
   {% endfor %}
+  {% endif %}
 
 {% elif tab == 'book' %}
   <p class="empty" data-empty {% if to_book %}hidden{% endif %}>Nothing to book right now.</p>

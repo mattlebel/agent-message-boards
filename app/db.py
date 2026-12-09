@@ -25,10 +25,31 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# Columns added to tables that already exist (create_all only makes new tables): (table, column, type and default).
+NEW_COLUMNS = [
+    ("trip_stops", "stay_url", "TEXT DEFAULT ''"),
+    ("trip_stops", "stay_cost", "VARCHAR(80) DEFAULT ''"),
+    ("trip_items", "ends_at", "TIMESTAMP"),
+]
+
+
 def init_db() -> None:
     from app import models  # noqa: F401  (registers tables)
 
     Base.metadata.create_all(engine)
+    _add_columns()
+
+
+def _add_columns() -> None:
+    from sqlalchemy import inspect
+
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    with engine.begin() as conn:
+        for table, column, ddl in NEW_COLUMNS:
+            if table in tables and column not in {c["name"] for c in insp.get_columns(table)}:
+                guard = "" if _is_sqlite else "IF NOT EXISTS "  # the web app and the cron job can start together
+                conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {guard}"{column}" {ddl}'))
 
 
 @contextmanager

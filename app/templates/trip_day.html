@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ r.label }} · {{ trip.name }}{% endblock %}
+{# One day of the trip sheet as a form: what a phone opens from the day's card (app/trip_sheet.py save_day). #}
+{% block content %}
+{% set back_to = '/trips/%d#m-%s' % (trip.id, r.iso) %}
+<form method="post" action="/trips/{{ trip.id }}/day/{{ r.iso }}" class="dayform">
+<input type="hidden" name="cell" value="day"><input type="hidden" name="back" value="{{ back_to }}">
+<div class="df-bar">
+  <a class="b" href="{{ back_to }}">Cancel</a>
+  <div class="df-t"><b>{{ r.label }}</b><small>Day {{ r.n }}{% if r.place %} · {{ r.place }}{% endif %}</small></div>
+  <button class="b pri" type="submit">Save</button>
+</div>
+
+<section class="df-s">
+  <h2>TRAVEL</h2>
+  {% for t in r.arrivals %}<p class="small muted">Arrives {{ time_label(t.ends_at) }} · {{ t.title }}</p>{% endfor %}
+  {% set items = r.travel + [None] %}
+  <input type="hidden" name="t_count" value="{{ items | length }}">
+  {% for t in items %}{% set i = loop.index0 %}
+  <fieldset class="df-item{% if not t and r.travel %} df-new{% endif %}">
+    {% if not t and r.travel %}<legend>Another leg</legend>{% elif r.gap_travel and not t %}<legend class="gap">{{ r.gap_travel }}</legend>{% endif %}
+    <input type="hidden" name="t{{ i }}_id" value="{{ t.id if t else '' }}">
+    {% set dk = t.kind if t else ('flight' if (r.n == 1 or r.night_note == 'Last day') else 'train') %}
+    <div class="chips" role="radiogroup" aria-label="How">
+      {% for k, label in travel_choices %}<label><input type="radio" name="t{{ i }}_kind" value="{{ k }}" {% if k == dk %}checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
+    </div>
+    <label>What <input name="t{{ i }}_title" value="{{ t.title if t else '' }}" maxlength="500" autocomplete="off" placeholder="{{ 'Airline, flight number and route' if dk == 'flight' else 'Where from and to' }}"></label>
+    <div class="two">
+      <label>Leaves <input type="time" name="t{{ i }}_time" value="{{ ts.hhmm(t.starts_at) if t else '' }}"></label>
+      <label>Arrives <input type="time" name="t{{ i }}_arrives" value="{{ ts.hhmm(t.ends_at) if t else '' }}"></label>
+    </div>
+    <label>Link <input name="t{{ i }}_url" value="{{ t.url if t else '' }}" autocomplete="off" placeholder="Optional"></label>
+    {% if t %}<label class="df-rm"><input type="checkbox" name="t{{ i }}_remove" value="1"> Remove this</label>{% endif %}
+  </fieldset>
+  {% endfor %}
+</section>
+
+<section class="df-s">
+  <h2>STAY</h2>
+  {% if r.night_note == 'Last day' and not r.stop %}<p class="small muted">The last day: no night to book.</p>
+  {% else %}
+  <label>City <input name="s_city" value="{{ r.stop.city if r.stop else '' }}" maxlength="120" autocomplete="off" placeholder="Where you sleep tonight"></label>
+  <label>Hotel name <input name="s_name" value="{{ r.stay.name if r.stay else '' }}" maxlength="300" autocomplete="off" placeholder="{{ 'No hotel yet' if r.gap_stay else 'Optional' }}"></label>
+  <div class="two">
+    <label>Link <input name="s_url" value="{{ r.stay.url if r.stay else '' }}" autocomplete="off" placeholder="Optional"></label>
+    <label>Per night <input name="s_cost" value="{{ r.stay.cost if r.stay else '' }}" maxlength="80" autocomplete="off" placeholder="$210"></label>
+  </div>
+  <small class="muted">Type it how you'd say it: $210, ¥58,000 or 30k pts</small>
+  {% if r.stop and r.stay.n > 1 %}
+  <fieldset class="nights"><legend>Nights</legend>
+    <label><input type="radio" name="s_scope" value="all" checked>{{ 'Both nights' if r.stay.n == 2 else 'All %d nights' % r.stay.n }}, {{ r.stay.range }}</label>
+    <label><input type="radio" name="s_scope" value="only">Only tonight</label>
+  </fieldset>
+  {% elif not r.stop and r.open_nights | length > 1 %}
+  <label>Nights <select name="s_last">{% for d in r.open_nights %}<option value="{{ d.strftime('%Y-%m-%d') }}">{% if loop.first %}1 night: {{ d.strftime('%a %b %-d') }}{% else %}{{ loop.index }} nights: to {{ d.strftime('%a %b %-d') }}{% endif %}</option>{% endfor %}</select></label>
+  {% endif %}
+  {% endif %}
+</section>
+
+<section class="df-s">
+  <h2>PLAN</h2>
+  <input type="hidden" name="p_count" value="{{ r.plan | length + 1 }}">
+  {% for p in r.plan %}<div class="pline"><input type="hidden" name="p{{ loop.index0 }}_id" value="{{ p.id }}"><input type="time" name="p{{ loop.index0 }}_time" value="{{ ts.hhmm(p.starts_at) }}" aria-label="Time"><input name="p{{ loop.index0 }}_title" value="{{ p.title }}" maxlength="500" aria-label="Plan line" autocomplete="off"></div>{% endfor %}
+  <div class="pline"><input type="time" name="p{{ r.plan | length }}_time" aria-label="Time for a new line"><input name="p{{ r.plan | length }}_title" maxlength="500" placeholder="{{ 'Add another' if r.plan else 'Dinner near the hotel' }}" aria-label="New plan line" autocomplete="off"></div>
+  <small class="muted">Clear a line to take it off. <a href="/trips/{{ trip.id }}?tab=ideas">Pick from Ideas</a></small>
+</section>
+
+<section class="df-s">
+  <label><h2>NOTES</h2><textarea name="notes" rows="4" maxlength="4000" placeholder="Anything for this day">{{ r.notes }}</textarea></label>
+</section>
+
+<div class="df-foot">
+  <button class="b pri" type="submit">Save</button>
+  <span class="df-nav">{% if prev %}<a href="/trips/{{ trip.id }}/day/{{ prev.iso }}">‹ {{ prev.label }}</a>{% endif %}{% if next %}<a href="/trips/{{ trip.id }}/day/{{ next.iso }}">{{ next.label }} ›</a>{% endif %}</span>
+</div>
+</form>
+{% endblock %}

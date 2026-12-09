@@ -531,6 +531,42 @@ def _drop_old_board(session: Session) -> str | None:
     return f"dropped {len(OLD_BOARD_TABLES)} old board tables; removed {gone} old emails"
 
 
+def _undated_trip_ideas(session: Session) -> str:
+    """Dec 9, 2026: trip ideas get an "Add to trip" menu of days instead of one "Add to <day>" button. On a trip with
+    no cities yet the research had put every undated idea on the trip's first day; those lose the made-up day, so
+    nothing suggests Mon Jan 11 for all of them. Every idea card's button is relabeled "Add to trip"."""
+    from app import trips
+    from app.models import Card, Trip, TripItem, TripStop
+
+    undated = 0
+    for trip in session.scalars(select(Trip).where(Trip.start_date.is_not(None))):
+        if session.scalar(select(TripStop.id).where(TripStop.trip_id == trip.id).limit(1)) is not None:
+            continue
+        start = trips._day0(trip.start_date)
+        for item in session.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.kind == "idea",
+                                                           TripItem.source == "research", TripItem.starts_at.is_not(None))):
+            if trips._day0(item.starts_at) == start:
+                item.starts_at = None
+                undated += 1
+    relabeled = 0
+    for card in session.scalars(select(Card).where(Card.status == "open")):
+        acts = card.actions or []
+        if not any(a.get("verb") == "plan" for a in acts):
+            continue
+        item = session.get(TripItem, (card.how or {}).get("trip_item_id") or 0)
+        fixed = []
+        for a in acts:
+            a = dict(a)
+            if a.get("verb") == "plan":
+                a["label"] = "Add to trip"
+                if item is not None and item.starts_at is None:
+                    a["arg"] = ""
+            fixed.append(a)
+        card.actions = fixed  # a new list, so the JSON column saves
+        relabeled += 1
+    return f"{undated} ideas lost a made-up day; {relabeled} cards now say Add to trip"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -554,6 +590,7 @@ MIGRATIONS = [
     ("2026-12-07-retire-old-board-settings", _retire_old_board_settings),
     ("2026-12-07-retry-6pm-chief-of-staff", _retry_6pm_chief_of_staff),
     ("2026-12-10-drop-old-board", _drop_old_board),
+    ("2026-12-09-undated-trip-ideas", _undated_trip_ideas),
 ]
 
 
