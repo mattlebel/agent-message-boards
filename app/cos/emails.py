@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import config, emailer, llm, settings_store
 from app.cos import cards, links
 from app.db import utcnow
-from app.models import Card, Item, Newsletter, Subject, Topic
+from app.models import Card, Newsletter, Subject
 
 INK, MUTED, LINE, CANVAS, ACCENT, URGENT = "#15171a", "#5f646d", "#e2e2de", "#f4f4f2", "#0f5c4a", "#a4271b"
 SERIF = "Newsreader, Georgia, 'Times New Roman', serif"
@@ -199,16 +199,6 @@ def _date_rows(dates: list[tuple[date, str]]) -> str:
         for d, label in dates)
 
 
-def _today_context(session: Session) -> str:
-    """What came in over the last day, so the daily questions can be about it."""
-    since = utcnow() - timedelta(hours=24)
-    new_cards = list(session.scalars(select(Card).where(Card.created_at >= since).order_by(Card.created_at.desc()).limit(15)))
-    items = list(session.scalars(select(Item).join(Topic).where(Item.fetched_at >= since, Item.score >= 4)
-                                 .order_by(Item.score.desc()).limit(15)))
-    lines = [f"- card ({c.kind}): {c.title}" for c in new_cards] + [f"- item [{i.topic.name}]: {i.title}" for i in items]
-    return "\n".join(lines) or "(nothing new today)"
-
-
 def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     """The 7pm daily 1:1 (Mon–Sat): today's decisions, three one-tap questions, what's coming up, running."""
     now = utcnow()
@@ -217,7 +207,10 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     older = [c for c in session.scalars(select(Card).where(Card.status == "open", Card.kind.in_(["urgent", "decision"]),
                                                            Card.sent_at.is_not(None)).order_by(Card.created_at))
              if c.id not in box.ids][:4]
-    qs = questions(session, 3, today=_today_context(session))
+    from app.cos import questions
+
+    questions.ensure_round(session)
+    qs = [q for q in questions.deck(session) if q.status == "waiting"]  # today's, then any still waiting from the week
     dates = _dates(session, 7)
     if len(dates) < 2:  # a quiet week: show the next few further out
         dates = (dates + [d for d in _dates(session, 60) if d not in dates])[:4]
@@ -242,7 +235,7 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     body += "".join(card_html(session, c, stacked=False) for c in new)
     if older:
         body += _box((_p("Still open", 13, MUTED) if new else "") + _open_rows(older))
-    body += _question_boxes(qs)
+    body += _question_block(session)
     info = ""
     if dates:
         info += _section("Tomorrow and next") + _date_rows(dates)
@@ -256,11 +249,9 @@ def daily(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     html = _wrap(subject, body, footer, sub)
     if not send:
         return subject, html
-    text = "\n".join([c.title for c in box.cards + new + older] + [x.text for x in qs] + [label for _, label in dates])
-    nl = _send(session, "cos_daily", f"cos-daily:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
-               [c for c in box.cards if c.sent_at is None] + new)
-    _remember_questions(session, qs)
-    return nl
+    text = "\n".join([c.title for c in box.cards + new + older] + [x.text for x in qs[:1]] + [label for _, label in dates])
+    return _send(session, "cos_daily", f"cos-daily:{datetime.now(config.TZ):%Y-%m-%d}", subject, html, text,
+                 [c for c in box.cards if c.sent_at is None] + new)
 
 
 # --- the trip box (top of the morning scan and the daily 1:1) ----------------------------------------------
@@ -430,15 +421,6 @@ class _Answer(llm.Lenient):
     link: str = Field(default="", description="For link: an app path like /trips or /races")
 
 
-class _Question(llm.Lenient):
-    text: str = ""
-    answers: list[_Answer] = Field(default_factory=list)
-
-
-class _Questions(llm.Lenient):
-    questions: list[_Question] = Field(default_factory=list)
-
-
 def _q_signer() -> URLSafeTimedSerializer:
     from app.share import _secret
 
@@ -473,64 +455,27 @@ def apply_answer(session: Session, question: str, answer: _Answer) -> tuple[str,
     return ("Noted. I'll keep that in mind." if answer.effect != "none" else "Okay."), None
 
 
-def questions(session: Session, n: int = 2, today: str | None = None) -> list[_Question]:
-    """One-tap questions. Sunday's look ahead a month; the daily ones (`today` given) start from what came in today."""
-    from app import trips
-    from app.cos.leader import subjects_context, system_prompt
+def _question_block(session: Session) -> str:
+    """Today's questions: the first with its buttons; the rest open on the board, one at a time."""
+    from app.cos import questions
 
-    plans = [trips.describe(t) for t in trips.upcoming(session)] or ["none"]
-    asked = "\n".join(f"- {r.get('q', '')}" for r in (settings_store.get(session, "cos_recent_questions") or [])[-30:])
-    words = {1: "one question", 2: "two questions", 3: "three questions"}.get(n, f"{n} questions")
-    soon = trips.upcoming(session, within_days=45)
-    if today is not None:
-        focus = (f"What came in today:\n{today}\n\nWrite the {words} whose answers would most change what you bring the "
-                 "owner. Prefer questions about things that came in today (does this kind of drop, offer, race or deal "
-                 "count for them?), then a goal you're unsure of or a rule that may be stale.")
-        if soon and n >= 2:
-            focus += (f" Make one of them about {soon[0].name}: something whose answer changes what you find or book "
-                      "for it (pace, food, who wants what on which day, what's worth booking). Its 'instruction' should "
-                      "name the trip.")
+    rows = questions.deck(session)
+    waiting = [q for q in rows if q.status == "waiting"]
+    if not waiting:
+        return ""
+    q, n = waiting[0], len(waiting)
+    deck = questions.deck_url()
+    head = f"{n} question{'s' if n != 1 else ''} for you · about {questions.minutes(n)} min"
+    ask = (f'<div style="font:400 16px/1.45 {SANS};color:{INK};margin:0 0 10px"><b>{rows.index(q) + 1} of {len(rows)}.</b> '
+           f'{_esc(q.text)}</div>')
+    if q.kind == "one":
+        btns = "".join(_button(o["label"], questions.answer_url(q.id, i), i == 0, False) for i, o in enumerate(q.options or []))
     else:
-        focus = (f"Write the {words} whose answers would most change what you bring the owner next month (a goal "
-                 "you're unsure of, a trip you don't know about, a rule that may be stale).")
-    try:
-        res = llm.generate(
-            purpose="cos_questions", role="leader", system=system_prompt(session),
-            user=(f"Trips planned: {'; '.join(plans)}\nSubjects on file:\n{subjects_context(session, 40)}\n\n"
-                  f"Questions already asked recently (don't repeat or rephrase them):\n{asked or '(none)'}\n\n"
-                  f"{focus} Each has exactly two one-tap "
-                  "answers. For each answer say what it does: 'instruction' (add a standing instruction, write it), 'mute' "
-                  "(also mute subjects starting with a key prefix from the list), 'link' (open an app page: /trips, /races, "
-                  "/wallet, /instructions) or 'none'. JSON: {\"questions\": [{\"text\": \"...\", \"answers\": [{\"label\": "
-                  "\"Yes\", \"effect\": \"instruction\", \"instruction\": \"...\", \"area\": \"races\", \"mute_prefix\": \"\", "
-                  "\"link\": \"\"}]}]}"),
-            max_tokens=1500, effort="low", schema=_Questions, critical=True,
-            fake=lambda: _Questions(questions=[_Question(text="Anything coming up I should know about?", answers=[
-                _Answer(label="Nothing planned", effect="none"), _Answer(label="Add a trip", effect="link", link="/trips")])]),
-        )
-        return [q for q in res.parsed.questions if q.text and len(q.answers) >= 2][:n]
-    except (llm.LlmError, llm.BudgetExceeded):
-        return []
-
-
-def _remember_questions(session: Session, qs: list[_Question]) -> None:
-    """Sent questions, so the next ones don't repeat them."""
-    if not qs:
-        return
-    recent = list(settings_store.get(session, "cos_recent_questions") or [])
-    recent += [{"q": q.text[:300], "d": f"{datetime.now(config.TZ):%Y-%m-%d}"} for q in qs]
-    settings_store.set(session, "cos_recent_questions", recent[-40:])
-    session.commit()
-
-
-def _question_boxes(qs: list[_Question]) -> str:
-    lead_text = {1: "A question for you", 2: "Two questions for you", 3: "Three questions for you"}.get(len(qs), "Questions for you")
-    out = ""
-    for i, q in enumerate(qs):
-        lead = f'<div style="font:400 13px/1.4 {SANS};color:{MUTED};margin:0 0 6px">{lead_text}</div>' if i == 0 else ""
-        btns = "".join(_button(a.label, answer_url(q.text, a), j == 0, False) for j, a in enumerate(q.answers[:2]))
-        out += _box(lead + _title(q.text, 18) + f'<div style="margin-top:4px">{btns}</div>')
-    return out
+        btns = _button("Answer on the board", deck, True, False)
+    link = f'<a href="{_esc(deck)}" style="color:{ACCENT};text-decoration:underline">start on the board ›</a>'
+    fine = f"Answer it here and the other {n - 1} open on the board. Or {link}" if n > 1 else ""
+    return _box(_section(head) + ask + f'<div style="margin-top:4px">{btns}</div>'
+                + (f'<div style="font:400 13px/1.45 {SANS};color:{MUTED};margin-top:4px">{fine}</div>' if fine else ""))
 
 
 def _running_line(session: Session) -> str:
@@ -579,8 +524,10 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     if run:
         inner += _section("Running") + _p(run)
     body = _box(inner or _p("A quiet week. Nothing was decided and nothing is waiting."))
-    qs = questions(session)
-    body += _question_boxes(qs)
+    from app.cos import questions
+
+    questions.ensure_round(session, weekly=True)
+    body += _question_block(session)
     footer = ""
     if worth:
         sample = ", ".join(c.title for c in worth[:2])
@@ -595,6 +542,4 @@ def weekly(session: Session, send: bool = True) -> Newsletter | tuple[str, str]:
     if not send:
         return subject, html
     text = "\n".join([c.title for c in done] + [c.title for c in still] + [label for _, label in dates])
-    nl = _send(session, "cos_weekly", f"cos-weekly:{datetime.now(config.TZ):%G-W%V}", subject, html, text, [])
-    _remember_questions(session, qs)
-    return nl
+    return _send(session, "cos_weekly", f"cos-weekly:{datetime.now(config.TZ):%G-W%V}", subject, html, text, [])

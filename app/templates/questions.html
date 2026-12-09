@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "macros.html" import desk_tabs with context %}
+{% block title %}Questions{% endblock %}
+{% block content %}
+{% if user %}
+<div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff</span></div>
+{{ desk_tabs('questions') }}
+{% endif %}
+{% macro undo_form(q) -%}
+<form method="post" action="/questions/{{ q.id }}/undo"><input type="hidden" name="t" value="{{ t }}"><button class="linkbtn" type="submit">Undo</button></form>
+{%- endmacro %}
+<div class="qd" data-qdeck>
+{% if current %}
+  <div class="qd-head"><span>Questions · {{ current.day | qday }}</span><span>{{ done + 1 }} of {{ rows | length }}</span></div>
+  <div class="qd-prog" style="grid-template-columns:repeat({{ rows | length }},1fr)" aria-hidden="true">{% for q in rows %}<i class="{% if q.status != 'waiting' %}d{% endif %}"></i>{% endfor %}</div>
+  {% if saved %}
+  <div class="qd-saved" role="status"><span>✓ {% if saved.changes %}{{ saved.changes | map(attribute='say') | join('; ') }}{% else %}Noted.{% endif %}</span>{% if saved.changes %}{{ undo_form(saved) }}{% endif %}</div>
+  {% endif %}
+  <div class="qd-tag"><span class="qd-area">{{ area_label(current.area) or 'You' }}</span>{% if current.why %}<span class="qd-why">{{ current.why }}</span>{% endif %}</div>
+  <p class="qd-q">{{ current.text }}</p>
+  {% if current.kind == 'one' %}
+  <div class="qd-stack">
+    {% for o in current.options %}<form method="post" action="/questions/{{ current.id }}/answer"><input type="hidden" name="option" value="{{ loop.index0 }}"><input type="hidden" name="t" value="{{ t }}"><button class="b {% if loop.first %}pri{% endif %} full" type="submit" data-key="{{ loop.index }}" title="Key {{ loop.index }}">{{ o.label }}</button></form>{% endfor %}
+  </div>
+  {% elif current.kind == 'many' %}
+  <form method="post" action="/questions/{{ current.id }}/answer">
+    <input type="hidden" name="t" value="{{ t }}">
+    <div class="qd-chips">{% for o in current.options %}<label class="qd-chip"><input type="checkbox" name="picked" value="{{ o.label }}" {% if o.on %}checked{% endif %}><span>{{ o.label }}</span></label>{% endfor %}</div>
+    {% if current.hint %}<p class="qd-hint">{{ current.hint }}</p>{% endif %}
+    <button class="b pri full" type="submit">Save</button>
+  </form>
+  {% else %}
+  <form method="post" action="/questions/{{ current.id }}/answer">
+    <input type="hidden" name="t" value="{{ t }}">
+    <textarea name="words" rows="3" maxlength="500" aria-label="Your answer" placeholder="A few words"></textarea>
+    {% if current.hint %}<p class="qd-hint">{{ current.hint }}</p>{% endif %}
+    <button class="b pri full" type="submit">Save</button>
+  </form>
+  {% endif %}
+  <div class="qd-foot">
+    <form method="post" action="/questions/{{ current.id }}/skip"><input type="hidden" name="t" value="{{ t }}"><button class="qd-quiet" type="submit" data-key="s" title="Key S">Skip</button></form>
+    <form method="post" action="/questions/{{ current.id }}/never"><input type="hidden" name="t" value="{{ t }}"><button class="qd-quiet" type="submit">Don't ask about this</button></form>
+  </div>
+{% elif rows %}
+  <p class="qd-big">{{ 'Done for today' if is_today else 'All caught up' }}</p>
+  <p class="qd-fine">{{ took }}</p>
+  {% if changed %}
+  <div class="qd-chg">
+    {% for q in changed[:5] %}<div><span>{{ q.changes | map(attribute='say') | join('; ') }}</span>{{ undo_form(q) }}</div>{% endfor %}
+    {% if changed | length > 5 %}
+    <details><summary>+ {{ changed | length - 5 }} more</summary>
+      {% for q in changed[5:] %}<div><span>{{ q.changes | map(attribute='say') | join('; ') }}</span>{{ undo_form(q) }}</div>{% endfor %}
+    </details>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="qd-fine">Nothing changed today.</p>
+  {% endif %}
+  <div class="qd-stack">
+    {% if more_n %}<form method="post" action="/questions-more"><input type="hidden" name="t" value="{{ t }}"><button class="b pri full" type="submit">Answer {{ more_n }} more</button></form>{% endif %}
+    <a class="b full" href="/">Back to the Desk</a>
+  </div>
+{% else %}
+  <p class="empty">No questions waiting. The next round comes with your 7pm 1:1.</p>
+{% endif %}
+</div>
+{% endblock %}

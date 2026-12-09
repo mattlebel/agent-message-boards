@@ -53,7 +53,7 @@ DEFAULTS: dict[str, Any] = {
     "share_secret": "",  # signs the buttons in emails; created automatically
     "strava": {},  # OAuth tokens after "Connect Strava" (never shown or exported)
     "strava_summary": "",  # recent training, refreshed each cycle
-    "cos_recent_questions": [],  # questions already sent, so new ones don't repeat them
+    "cos_questions_per_day": 8,  # the daily questions round: 5, 8 or 10
     "ops_alerts": {},  # {job: last time a failure email went out}
 }
 

@@ -7,7 +7,7 @@ from app import emailer, llm, settings_store
 from app.cos import cards, emails, links, replies
 from app.db import init_db, session_scope
 from app.main import app
-from app.models import Card, Instruction, Newsletter, Subject
+from app.models import Card, Instruction, Newsletter, Question, Subject
 
 
 def _wipe(s):
@@ -19,6 +19,8 @@ def _wipe(s):
         s.delete(r)
     for n in s.scalars(select(Newsletter).where(Newsletter.kind.like("cos_%"))):
         s.delete(n)
+    for q in s.scalars(select(Question)):
+        s.delete(q)
 
 
 def _seed(s):
@@ -207,14 +209,14 @@ def test_emails_render_and_send(monkeypatch):
         assert emails.deliver_urgent(s) == 0
         nl = emails.daily(s)
         assert nl.subject.startswith("Our daily 1:1 · ") and d.sent_at is not None and "Chicago 2027" in sent[-1][1]
-        assert "/q/" in sent[-1][1] and "/a/" in sent[-1][1]
+        assert "/qa/" in sent[-1][1] and "/a/" in sent[-1][1] and "questions for you" in sent[-1][1]
         settings_store.set(s, "strava_summary", "Training from Strava:\n- This week so far (Mon Nov 30-Thu Dec 3): 6.8 mi over 2 runs.\n"
                                                 "- Last week (Mon Nov 23-Sun Nov 29): 8.7 mi over 2 runs.\n- The 4 weeks before that averaged 13.1 mi/week.")
         cards.apply_action(s, d, "done")
         weekly = emails.weekly(s)
         html = sent[-1][1]
         assert weekly.subject == "Our weekly 1:1" and "Done this week" in html and "Chicago 2027" in html
-        assert "6.8 mi over 2 runs" in html and "/q/" in html and "worth knowing" in html
+        assert "6.8 mi over 2 runs" in html and "/qa/" in html and "worth knowing" in html
         settings_store.set(s, "strava_summary", "")
         _wipe(s)
 
@@ -233,7 +235,6 @@ def test_daily_one_on_one(monkeypatch):
     monkeypatch.setattr(llm, "generate", spy)
     with session_scope() as s:
         _wipe(s)
-        settings_store.set(s, "cos_recent_questions", [{"q": "Are you running Boston 2027?", "d": "2026-12-05"}])
         u, d, f = _seed(s)
         cards.apply_action(s, f, "snooze", "2d")  # a reminder (a datetime) among the race dates (dates)
         nl = emails.daily(s)
@@ -241,12 +242,12 @@ def test_daily_one_on_one(monkeypatch):
         assert subject.startswith("Our daily 1:1 · ") and nl.kind == "cos_daily"
         assert "Decisions" in html and "Chicago 2027" in html and d.sent_at is not None
         assert "Tomorrow and next" in html and "Reminder: Brooklyn Half 2027" in html
-        assert "three questions" in prompts[-1] and "What came in today" in prompts[-1]
-        assert "Are you running Boston 2027?" in prompts[-1]  # told not to repeat it
-        assert len(settings_store.get(s, "cos_recent_questions")) == 2  # the fake writes one question
+        assert len(prompts) == 1 and "kick-off" in prompts[-1]  # the first round ever gets to know you
+        assert "3 questions for you" in html and "1 of 3." in html and "Yes, spring" in html
+        assert "the other 2 open on the board" in html
         again_subject, again = emails.daily(s, send=False)
         assert "Still open" not in again and "Chicago 2027" in again  # already emailed: a one-line row now
-        settings_store.set(s, "cos_recent_questions", [])
+        assert len(prompts) == 1  # the round is written once a day
         _wipe(s)
 
 

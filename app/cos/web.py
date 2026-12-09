@@ -14,7 +14,7 @@ from app import settings_store
 from app.auth import require_user
 from app.cos import cards, leader, links
 from app.db import get_session, utcnow
-from app.models import Card, Instruction, Subject
+from app.models import Card, Instruction, Question, Subject
 
 router = APIRouter()
 
@@ -30,7 +30,9 @@ def desk_counts(session: Session) -> dict:
     worth = session.scalar(select(func.count(Card.id)).where(Card.status == "open", Card.kind == "fyi",
                                                              Card.created_at >= utcnow() - timedelta(days=14))) or 0
     snoozed = session.scalar(select(func.count(Subject.id)).where(Subject.state == "snoozed")) or 0
-    return {"open": open_n, "worth": worth, "snoozed": snoozed}
+    from app.cos import questions
+
+    return {"open": open_n, "worth": worth, "snoozed": snoozed, "questions": questions.waiting_count(session)}
 
 
 def _subjects(session: Session, rows: list[Card]) -> dict[int, Subject]:
@@ -268,6 +270,132 @@ def question_apply(request: Request, token: str, session: Session = Depends(get_
                  can_undo=False, ask_reason=False)
 
 
+# --- daily questions: one at a time on the board (signed in, or with the link from the email) --------------
+
+
+def _deck_allowed(request: Request, t: str) -> bool:
+    from app.auth import current_user
+    from app.cos import questions
+
+    return current_user(request) is not None or questions.deck_ok(t)
+
+
+def _to_deck(t: str = "", last: int = 0) -> RedirectResponse:
+    q = {k: v for k, v in (("t", t), ("last", last)) if v}
+    return RedirectResponse("/questions" + (f"?{urlencode(q)}" if q else ""), status_code=303)
+
+
+def _question(request: Request, session: Session, qid: int, t: str) -> Question:
+    from app.auth import LoginRequired
+
+    if not _deck_allowed(request, t):
+        raise LoginRequired()
+    q = session.get(Question, qid)
+    if q is None:
+        raise HTTPException(404)
+    return q
+
+
+@router.get("/questions", response_class=HTMLResponse)
+def questions_page(request: Request, t: str = "", last: int = 0, session: Session = Depends(get_session)):
+    from app.auth import LoginRequired
+    from app.cos import questions
+
+    if not _deck_allowed(request, t):
+        raise LoginRequired()
+    rows = questions.deck(session)
+    current = next((q for q in rows if q.status == "waiting"), None)
+    saved = session.get(Question, last) if last else None
+    if saved is not None and saved.status != "answered":
+        saved = None
+    day = questions.latest_day(session)
+    changed = [q for q in rows if q.status == "answered" and q.changes]
+    return _m().render(request, "questions.html", nav="desk", tab="questions", rows=rows, current=current, saved=saved,
+                       t=t, done=sum(1 for q in rows if q.status != "waiting"), spares=questions.spares_left(session),
+                       took=questions.took(rows), changed=changed, is_today=day == questions.today(),
+                       more_n=min(questions.MORE, questions.spares_left(session)), area_label=lambda a: cards.AREA_LABELS.get(a or "other") or "")
+
+
+@router.post("/questions/{qid}/answer")
+async def question_answer(request: Request, qid: int, session: Session = Depends(get_session)):
+    from app.cos import questions
+
+    form = await request.form()
+    t = str(form.get("t") or "")
+    q = _question(request, session, qid, t)
+    try:
+        option = int(form["option"]) if form.get("option") not in (None, "") else None
+    except ValueError:
+        option = None
+    try:
+        questions.answer(session, q, option=option, picked=[str(p) for p in form.getlist("picked")],
+                         words=str(form.get("words") or ""))
+    except ValueError:
+        raise HTTPException(400)
+    session.commit()
+    return _to_deck(t, q.id)
+
+
+@router.post("/questions/{qid}/{verb}")
+def question_verb(request: Request, qid: int, verb: str, t: str = Form(""), session: Session = Depends(get_session)):
+    from app.cos import questions
+
+    q = _question(request, session, qid, t)
+    if verb == "skip":
+        questions.skip(session, q)
+    elif verb == "never":
+        questions.never(session, q)
+    elif verb == "undo":
+        questions.undo(session, q)
+    else:
+        raise HTTPException(404)
+    session.commit()
+    return _to_deck(t)
+
+
+@router.post("/questions-more")
+def questions_more(request: Request, t: str = Form(""), session: Session = Depends(get_session)):
+    from app.auth import LoginRequired
+    from app.cos import questions
+
+    if not _deck_allowed(request, t):
+        raise LoginRequired()
+    questions.more(session)
+    return _to_deck(t)
+
+
+@router.get("/qa/{token}", response_class=HTMLResponse)
+def question_email_link(request: Request, token: str, session: Session = Depends(get_session)):
+    """An answer button in the email. A GET changes nothing (mail scanners open links); the page submits itself."""
+    from types import SimpleNamespace
+
+    from app.cos import questions
+
+    found = questions.read_answer(token)
+    q = session.get(Question, found[0]) if found else None
+    if q is None or not 0 <= found[1] < len(q.options or []):
+        return _page(request, state="invalid", card=None)
+    if q.status != "waiting":
+        return _to_deck(questions.deck_token(), q.id if q.status == "answered" else 0)
+    return _m().templates.TemplateResponse(request, "action.html", {
+        "state": "pending", "card": SimpleNamespace(title=q.text), "token": token, "label": q.options[found[1]]["label"],
+        "post_to": f"/qa/{token}"})
+
+
+@router.post("/qa/{token}")
+def question_email_answer(request: Request, token: str, session: Session = Depends(get_session)):
+    from app.cos import questions
+
+    found = questions.read_answer(token)
+    q = session.get(Question, found[0]) if found else None
+    if q is None or not 0 <= found[1] < len(q.options or []):
+        return _page(request, state="invalid", card=None)
+    if q.status == "waiting":
+        questions.answer(session, q, option=found[1])
+        session.commit()
+    return _to_deck(questions.deck_token(), q.id)
+
+
 # --- email previews on Settings --------------------------------------------------------------
 
 
@@ -352,7 +480,11 @@ def instructions_delete(request: Request, rule_id: int, user=Depends(require_use
 
 @router.get("/profile", response_class=HTMLResponse)
 def profile_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
-    return _m().render(request, "profile.html", nav="profile", profile=settings_store.get(session, "profile"),
+    from app.cos import questions
+
+    profile = settings_store.get(session, "profile") or ""
+    added = [(line, when) for line, when in questions.from_questions(session, "profile").items() if line and line in profile]
+    return _m().render(request, "profile.html", nav="profile", profile=profile, from_q=added,
                        owner_name=settings_store.get(session, "owner_name"))
 
 

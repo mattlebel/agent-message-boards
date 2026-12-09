@@ -13,6 +13,7 @@
     <td><a href="/topics/{{ t.id }}"><b>{{ t.name }}</b></a>
       {% if t.urgent %}<span class="pill alert">urgent</span>{% endif %}
       {% if not t.active %}<span class="pill off">paused</span>{% endif %}
+      {% if t.id in from_q %}<span class="pill">from a question {{ from_q[t.id] | et('%b %-d') }}</span>{% endif %}
       <div class="muted small">priority {{ t.priority }} · {{ t.slug }}@{{ config.INBOUND_DOMAIN }}</div></td>
     <td class="small">{% for s in t.sources %}<div>{{ status_pill(s) }} {{ s.name or s.kind }}</div>{% endfor %}</td>
     <td>

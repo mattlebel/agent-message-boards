@@ -79,3 +79,14 @@
   </details>
 </form>
 {%- endmacro %}
+
+{% macro desk_tabs(tab) -%}
+<nav class="tbs" aria-label="Desk">
+  <a href="/?tab=open" class="{% if tab == 'open' %}on{% endif %}">Open <span data-n="open">{{ desk_counts.open }}</span></a>
+  <a href="/?tab=worth" class="{% if tab == 'worth' %}on{% endif %}">Worth knowing <span data-n="worth">{{ desk_counts.worth }}</span></a>
+  <a href="/questions" class="{% if tab == 'questions' %}on{% endif %}">Questions{% if desk_counts.questions %} <span>{{ desk_counts.questions }}</span>{% endif %}</a>
+  <a href="/?tab=snoozed" class="{% if tab == 'snoozed' %}on{% endif %}">Snoozed <span data-n="snoozed">{{ desk_counts.snoozed }}</span></a>
+  <a href="/?tab=done" class="{% if tab == 'done' %}on{% endif %}">Done</a>
+  <a href="/?tab=muted" class="{% if tab == 'muted' %}on{% endif %}">Muted</a>
+</nav>
+{%- endmacro %}

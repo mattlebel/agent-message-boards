@@ -51,6 +51,7 @@ app = FastAPI(title="The Board", docs_url=None, redoc_url=None, lifespan=lifespa
 
 from app.cos.web import router as cos_router  # noqa: E402
 from app.cos import cards as cos_cards  # noqa: E402
+from app.cos import questions as cos_questions  # noqa: E402
 
 app.include_router(cos_router)
 app.add_middleware(
@@ -104,6 +105,7 @@ templates.env.filters["ago"] = _ago
 templates.env.filters["model_name"] = _model_name
 templates.env.globals["config"] = config
 templates.env.filters["amex_store"] = lambda card, subj=None: __import__("app.cos.cards", fromlist=["x"]).amex_offer_store(card, subj)
+templates.env.filters["qday"] = lambda day: f"{datetime.strptime(day, '%Y-%m-%d'):%a %b %-d}" if day else ""
 templates.env.filters["action_word"] = lambda verb: __import__("app.cos.cards", fromlist=["x"]).ACTION_WORDS.get(verb, verb or "")
 templates.env.filters["host"] = lambda url: (__import__("urllib.parse", fromlist=["x"]).urlparse(url or "").hostname or url or "").removeprefix("www.")
 
@@ -217,7 +219,7 @@ def healthz():
 @app.get("/topics", response_class=HTMLResponse)
 def topics_page(request: Request, user=Depends(require_user), session: Session = Depends(get_session)):
     topics = list(session.scalars(select(Topic).order_by(Topic.active.desc(), Topic.priority.desc(), Topic.name)))
-    return render(request, "topics.html", topics=topics)
+    return render(request, "topics.html", topics=topics, from_q=cos_questions.from_questions(session, "topic"))
 
 
 def slugify(name: str) -> str:
@@ -1117,6 +1119,7 @@ def settings_page(request: Request, user=Depends(require_user), session: Session
     keys = ["models", "daily_budget_usd", "schedule", "recipients", "trusted_senders", "paused"]
     values = {k: settings_store.get(session, k) for k in keys}
     values["style_guide"] = style.guide(session)
+    values["questions_per_day"] = cos_questions.per_day(session)
     week_ago = utcnow() - timedelta(days=7)
     by_purpose = list(session.execute(
         select(LlmCall.purpose, func.count(LlmCall.id), func.sum(LlmCall.cost_usd))
@@ -1221,6 +1224,8 @@ async def save_settings(request: Request, user=Depends(require_user), session: S
     trusted = [r.strip().lower() for r in re.split(r"[,\s]+", form.get("trusted_senders") or "") if "@" in r]
     settings_store.set(session, "trusted_senders", trusted)
     settings_store.set(session, "paused", form.get("paused") == "on")
+    if (form.get("questions_per_day") or "").isdigit() and int(form["questions_per_day"]) in (5, 8, 10):
+        settings_store.set(session, "cos_questions_per_day", int(form["questions_per_day"]))
     session.commit()
     flash(request, "Settings saved.")
     return back("/settings")

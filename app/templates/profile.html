@@ -8,6 +8,7 @@
   <input id="owner-name" name="owner_name" value="{{ owner_name }}">
   <label for="profile-text">About you</label>
   <textarea id="profile-text" name="profile" rows="16">{{ profile }}</textarea>
+  {% if from_q %}<p class="srow-help">From a question: {% for line, when in from_q %}“{{ line }}” ({{ when | et('%b %-d') }}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   <button class="b pri" type="submit">Save</button>
 </form>
 {% endblock %}

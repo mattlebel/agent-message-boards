@@ -233,3 +233,16 @@ document.addEventListener("click", (ev) => {
   form.addEventListener("change", update);
   update();
 })();
+
+// Daily questions: keys 1, 2, 3 answer and S skips (not while typing)
+(function () {
+  const deck = document.querySelector("[data-qdeck]");
+  if (!deck) return;
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    const b = deck.querySelector(`[data-key="${e.key.toLowerCase()}"]`);
+    if (b) { e.preventDefault(); b.click(); }
+  });
+})();

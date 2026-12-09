@@ -1,16 +1,10 @@
 {% extends "base.html" %}
-{% from "macros.html" import cos_card, dots, inplace_ui with context %}
+{% from "macros.html" import cos_card, dots, inplace_ui, desk_tabs with context %}
 {% block title %}Desk{% endblock %}
 {% block content %}
 <div class="page-head"><h2>Desk</h2><span class="who">From your Chief of Staff{% if updated %} · updated {{ updated | et('%-I:%M %p') }}{% endif %}</span></div>
 <div data-desk>
-<nav class="tbs" aria-label="Desk">
-  <a href="/?tab=open" class="{% if tab == 'open' %}on{% endif %}">Open <span data-n="open">{{ desk_counts.open }}</span></a>
-  <a href="/?tab=worth" class="{% if tab == 'worth' %}on{% endif %}">Worth knowing <span data-n="worth">{{ desk_counts.worth }}</span></a>
-  <a href="/?tab=snoozed" class="{% if tab == 'snoozed' %}on{% endif %}">Snoozed <span data-n="snoozed">{{ desk_counts.snoozed }}</span></a>
-  <a href="/?tab=done" class="{% if tab == 'done' %}on{% endif %}">Done</a>
-  <a href="/?tab=muted" class="{% if tab == 'muted' %}on{% endif %}">Muted</a>
-</nav>
+{{ desk_tabs(tab) }}
 
 {% if tab == 'open' %}
   <p class="empty" data-empty {% if urgent or decisions %}hidden{% endif %}>Nothing needs you right now.{% if desk_counts.worth %} <a href="/?tab=worth">{{ desk_counts.worth }} things worth knowing</a> are waiting.{% endif %}</p>

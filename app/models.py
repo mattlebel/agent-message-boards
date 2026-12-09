@@ -363,3 +363,28 @@ class Instruction(Base):
     from_card_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Question(Base):
+    """One of the daily questions. A round is the questions with the same `day` (US Eastern date); the 7pm 1:1
+    shows the first, and the board asks the rest one at a time. `changes` records what an answer did, for Undo."""
+
+    __tablename__ = "cos_questions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    kind: Mapped[str] = mapped_column(String(10), default="one")  # one (a tap), many (pick several), words
+    area: Mapped[str] = mapped_column(String(40), default="")
+    why: Mapped[str] = mapped_column(String(200), default="")  # the small line: "A clash in your rules"
+    text: Mapped[str] = mapped_column(Text)
+    options: Mapped[list] = mapped_column(JSON, default=list)  # [{label, on, effects}]
+    effects: Mapped[list] = mapped_column(JSON, default=list)  # many/words: what the picks or words do
+    hint: Mapped[str] = mapped_column(String(300), default="")
+    about: Mapped[str] = mapped_column(String(200), default="")  # for "Don't ask about this"
+    # waiting, answered, skipped, never (Don't ask about this), expired (a week unanswered), spare (Answer 4 more)
+    status: Mapped[str] = mapped_column(String(12), default="waiting", index=True)
+    answer: Mapped[dict] = mapped_column(JSON, default=dict)
+    changes: Mapped[list] = mapped_column(JSON, default=list)
+    skips: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    answered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

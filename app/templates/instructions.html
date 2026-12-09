@@ -2,7 +2,7 @@
 {% block title %}Instructions{% endblock %}
 {% block content %}
 <div class="page-head"><h2>Instructions</h2><span class="who">{{ active }} active · {{ learned }} learned from your taps</span></div>
-<p class="lede-m">Rules your Chief of Staff follows every time. Learned rules come from "Not for me" and "Less like this"; glance at them now and then.</p>
+<p class="lede-m">Rules your Chief of Staff follows every time. Learned rules come from "Not for me" and "Less like this", and some come from your answers to the daily questions; glance at them now and then.</p>
 <form method="post" action="/instructions" class="rule-add">
   <input id="rule-text" name="text" required maxlength="500" placeholder="Add a rule, e.g. “Only flag hotel deals in places I'm going”">
   <select id="rule-area" name="area" aria-label="Area">{% for key, label in areas %}<option value="{{ key }}" {% if key == 'other' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
@@ -14,8 +14,8 @@
   {% for r in rows %}
   <div class="rule {% if not r.active %}inactive{% endif %}">
     <form method="post" action="/instructions/{{ r.id }}/toggle"><button class="tog {% if not r.active %}off{% endif %}" type="submit" aria-label="{{ 'Turn off' if r.active else 'Turn on' }}" title="{{ 'On' if r.active else 'Off' }}"></button></form>
-    <span class="rt">{{ r.text }}{% if r.source == 'learned' %}<span class="src">Learned {{ r.created_at | et('%b %-d') }}{% if not r.active %} · turned off{% endif %}</span>{% endif %}</span>
-    <span class="badge {% if r.source == 'learned' %}l{% endif %}">{{ 'Learned' if r.source == 'learned' else 'Yours' }}</span>
+    <span class="rt">{{ r.text }}{% if r.source == 'learned' %}<span class="src">Learned {{ r.created_at | et('%b %-d') }}{% if not r.active %} · turned off{% endif %}</span>{% elif r.source == 'question' %}<span class="src">From a question {{ r.created_at | et('%b %-d') }}{% if not r.active %} · turned off{% endif %}</span>{% endif %}</span>
+    <span class="badge {% if r.source in ('learned', 'question') %}l{% endif %}">{{ {'learned': 'Learned', 'question': 'From a question'}.get(r.source, 'Yours') }}</span>
     <form method="post" action="/instructions/{{ r.id }}/delete"><button class="x" type="submit">Remove</button></form>
   </div>
   {% endfor %}
