@@ -85,7 +85,11 @@ def card_html(session: Session, card: Card, stacked: bool) -> str:
         inner += (f'<div style="font:400 14.5px/1.5 {SANS};color:{INK};border-top:1px solid {LINE};padding-top:10px;'
                   f'margin:0 0 12px"><b style="color:{ACCENT}">My take:</b> {_esc(card.recommendation)}</div>')
     inner += f'<div style="margin:4px 0 2px">{_buttons(card, stacked)}</div>'
-    inner += f'<div style="font:500 13.5px/1.4 {SANS};margin-top:6px">{_desk_link(card, "How I got here")}</div>'
+    extra = ""
+    if card.status == "open" and cards.amex_offer_store(card, subj) is not None:  # tucked away, next to How I got here
+        extra = (f' <span style="color:{MUTED}">·</span> <a href="{_esc(links.action_url(card.id, "nooffer"))}" '
+                 f'style="color:{MUTED};text-decoration:underline">{_esc(cards.NO_OFFER_LABEL)}</a>')
+    inner += f'<div style="font:500 13.5px/1.4 {SANS};margin-top:6px">{_desk_link(card, "How I got here")}{extra}</div>'
     return _box(inner)
 
 

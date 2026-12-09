@@ -329,3 +329,44 @@ def test_instructions_page():
         assert s.get(Instruction, rid) is None
     for path in ["/profile", "/strava", "/trips", "/settings", "/newsletters"]:
         assert client.get(path).status_code == 200, path
+
+
+def test_no_amex_offer():
+    """Don't have this offer: quiet for good, nothing learned, only on Amex Offer cards."""
+    from app.cos import leader
+
+    init_db()
+    client = TestClient(app, follow_redirects=False)
+    fetch = {"X-Requested-With": "fetch"}
+    with session_scope() as s:
+        _wipe(s)
+        u, d, f = _seed(s)
+        a = cards.propose(s, key="wallet:amex-offer-delta-250-back-dec-2026", kind="decision", area="wallet",
+                          title="Amex Offer: Delta, spend $2,000, get $250 back", body="Ends Dec 31.",
+                          actions=[{"verb": "done", "label": "Added to card"}])
+        s.flush()
+        aid = a.id
+        assert cards.amex_offer_store(a, s.get(Subject, a.subject_id)) == "Delta"
+        assert cards.amex_offer_store(d, s.get(Subject, d.subject_id)) is None
+    token = links.make_token(aid, "nooffer")
+    with session_scope() as s:
+        subject, html = emails.daily(s, send=False)
+        assert html.count(cards.NO_OFFER_LABEL.replace("'", "&#x27;")) == 1  # only on the Amex card
+    desk = client.get("/").text
+    assert desk.count("Don&#39;t have this offer") == 1 and "anything about Delta" in desk
+
+    page = client.get(f"/a/{token}").text
+    assert "Don&#39;t have this offer…" in page
+    j = client.post(f"/cards/{aid}/act", data={"verb": "nooffer"}, headers=fetch).json()
+    assert j["message"] == cards.NO_OFFER_MESSAGE and j["undo"] and not j["ask"]
+    with session_scope() as s:
+        c = s.get(Card, aid)
+        assert c.action_taken == "nooffer" and s.get(Subject, c.subject_id).state == "muted"
+        assert not list(s.scalars(select(Instruction)))  # nothing learned about Delta
+        assert "Delta" not in cards.rules_text(s) and "[dismissed]: Amex" not in leader.subjects_context(s)
+    assert "Not on your cards" in client.get("/?tab=muted").text  # listed under Not for you, with Undo
+    j = client.post(f"/cards/{aid}/act", data={"verb": "undo"}, headers=fetch).json()
+    with session_scope() as s:
+        c = s.get(Card, aid)
+        assert c.status == "open" and s.get(Subject, c.subject_id).state == "open"
+        _wipe(s)

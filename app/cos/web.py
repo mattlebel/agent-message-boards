@@ -173,7 +173,7 @@ def _label(card: Card, verb: str, arg: str) -> str:
     for a in card.actions or []:
         if a.get("verb") == verb and (a.get("arg") or "") == (arg or ""):
             return a.get("label") or verb
-    return cards.ACTION_WORDS.get(verb, verb)
+    return cards.NO_OFFER_LABEL if verb == "nooffer" else cards.ACTION_WORDS.get(verb, verb)
 
 
 @router.get("/a/{token}", response_class=HTMLResponse)

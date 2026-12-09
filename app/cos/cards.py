@@ -31,7 +31,7 @@ DEFAULT_ACTIONS = {
     "fyi": [{"verb": "done", "label": "Thanks"}, {"verb": "less", "label": "Less like this"}],
 }
 QUIET_AFTER_NO_DAYS = 30  # a subject the owner dismissed or marked "less like this" stays quiet this long
-VERBS = {"done", "dismiss", "good", "snooze", "mute", "less", "undo", "more", "task", "unmute", "plan", "tobook"}
+VERBS = {"done", "dismiss", "good", "snooze", "mute", "less", "undo", "more", "task", "unmute", "plan", "tobook", "nooffer"}
 # Taps that become a learned instruction, and ask for an optional "why" afterwards.
 RULE_PREFIX = {"mute": "Not for me", "less": "Less like this", "good": "More like this"}
 ASK_WHY = tuple(RULE_PREFIX)
@@ -174,6 +174,9 @@ def apply_action(session: Session, card: Card, verb: str, arg: str = "", now: da
         message, extra = trips.card_verb(session, card, verb, arg)
         card.undo = {**card.undo, "trip": extra, "message": message}
         return message
+    if verb == "nooffer":  # an Amex Offer that isn't on your cards: quiet for good, and nothing learned about the store
+        subj.state = "muted"
+        return NO_OFFER_MESSAGE
     if verb == "snooze":
         subj.state, subj.snooze_until = "snoozed", snooze_until(arg, now)
         return f"Okay. I'll remind you {subj.snooze_until:%a %b %-d}."
@@ -195,7 +198,20 @@ AREA_LABELS = {"inciardi": "Inciardi", "races": "Races", "running": "Running", "
                "wallet": "Wallet", "deals": "Deals", "reading": "Reading list", "youtube": "YouTube", "other": ""}
 ACTION_WORDS = {"done": "Done", "dismiss": "Dismissed", "good": "More like this", "plan": "Added to the plan",
                 "tobook": "On the To book list", "snooze": "Snoozed", "mute": "Not for you", "less": "Less like this",
-                "more": "Looking into it", "task": "Task started"}
+                "more": "Looking into it", "task": "Task started", "nooffer": "Not on your cards"}
+NO_OFFER_LABEL = "Don't have this offer"
+NO_OFFER_MESSAGE = "Got it. That offer isn't on your cards, so I won't bring it up again."
+
+
+def amex_offer_store(card: Card, subj: Subject | None = None) -> str | None:
+    """For an Amex Offer card (a store credit or bonus points you add to a card): the store's name, or "" if the title
+    doesn't say. None for any other card, which gets no "Don't have this offer"."""
+    key = (subj.key if subj is not None else "") or ""
+    title = card.title or ""
+    if not (re.search(r"\bamex offers?\b", title, re.I) or re.search(r"amex-offers?\b", key)):
+        return None
+    m = re.match(r"\s*amex offers?\s*:\s*([^,]+)", title, re.I)
+    return m.group(1).strip() if m else ""
 
 
 def confirmation(session: Session, card: Card) -> str:
@@ -209,6 +225,7 @@ def confirmation(session: Session, card: Card) -> str:
     if verb in ("plan", "tobook") or (card.undo or {}).get("message"):
         return (card.undo or {}).get("message") or "Added to your plan."
     return {"done": "Done.", "dismiss": "Dismissed.", "good": "Noted. More like this.", "mute": "Got it. Not for you.", "less": "Noted. You'll see less like this.",
+            "nooffer": NO_OFFER_MESSAGE,
             "more": "On it. You'll get a card when it's ready.", "task": "On it."}.get(verb, "Done.")
 
 

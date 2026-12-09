@@ -103,6 +103,7 @@ templates.env.filters["et"] = _et
 templates.env.filters["ago"] = _ago
 templates.env.filters["model_name"] = _model_name
 templates.env.globals["config"] = config
+templates.env.filters["amex_store"] = lambda card, subj=None: __import__("app.cos.cards", fromlist=["x"]).amex_offer_store(card, subj)
 templates.env.filters["action_word"] = lambda verb: __import__("app.cos.cards", fromlist=["x"]).ACTION_WORDS.get(verb, verb or "")
 templates.env.filters["host"] = lambda url: (__import__("urllib.parse", fromlist=["x"]).urlparse(url or "").hostname or url or "").removeprefix("www.")
 
