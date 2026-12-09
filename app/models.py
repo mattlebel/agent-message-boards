@@ -283,6 +283,25 @@ class TripTask(Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class TripUpload(Base):
+    """A trip plan you uploaded (a PDF, screenshots or pasted text): what was read from it, and what Add put on the
+    trip, so Undo can take exactly that out."""
+
+    __tablename__ = "trip_uploads"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trip_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)  # None until Add makes the trip
+    filename: Mapped[str] = mapped_column(String(300), default="")
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="reading")  # reading, ready, error, added, cancelled, undone
+    error: Mapped[str] = mapped_column(Text, default="")
+    plan: Mapped[dict] = mapped_column(JSON, default=dict)  # what was read: name, dates, stops, lines, travelers, notes
+    result: Mapped[dict] = mapped_column(JSON, default=dict)  # what Add did: ids it made, values it changed
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    added_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 # --- Chief of Staff ---------------------------------------------------------------------------
 
 

@@ -1,8 +1,22 @@
 {% extends "base.html" %}
+{% from "macros.html" import plan_drop %}
 {% block title %}Trips{% endblock %}
 {% block content %}
-<div class="page-head"><h2>Trips</h2><a class="b pri" href="#add-trip" onclick="document.getElementById('add-trip').open = true">Add a trip</a></div>
+<div class="page-head"><h2>Trips</h2><span class="brow"><a class="b" href="#from-plan">Start a trip from a plan</a><a class="b pri" href="#add-trip" onclick="document.getElementById('add-trip').open = true">Add a trip</a></span></div>
 <p class="lede-m">Your Chief of Staff plans around these: a check-in a week out, tasks you give it, and drops in cities you're visiting. Forward confirmations to <b>travel-planning@{{ config.INBOUND_DOMAIN }}</b> and they're filed here.</p>
+
+{% for up in waiting %}
+<div class="plan-note {{ up.status }}" {% if up.status == 'reading' %}data-refresh{% endif %}>
+  {% if up.status == 'reading' %}<span>Reading your plan ({{ up.filename }}). It takes about 30 seconds; this page refreshes itself.</span>
+  {% elif up.status == 'ready' %}<span>Your plan{% if up.plan.name %} for {{ up.plan.name }}{% endif %} is ready to check: {{ plan_summary(up) }}.</span><a class="b pri" href="/trip-uploads/{{ up.id }}">Check and add</a>
+  {% else %}<span>I couldn't use your plan ({{ up.filename }}). {{ up.error }}</span><a class="lk" href="/trip-uploads/{{ up.id }}">Details</a>{% endif %}
+</div>
+{% endfor %}
+
+<div id="from-plan" class="upl-box">
+  {{ plan_drop('/trip-uploads', 'Drop the plan here', 'A PDF, screenshot or pasted text. It reads the trip’s name, dates and cities, then shows you everything before adding it.') }}
+  <p class="small muted"><a href="#">Close</a></p>
+</div>
 
 <div>
 {% for t in upcoming %}

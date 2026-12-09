@@ -61,3 +61,19 @@
 </dialog>
 <div class="toast" id="toast" role="status" hidden><span id="toast-msg"></span><button type="button" id="toast-undo">Undo</button></div>
 {%- endmacro %}
+
+{% macro plan_drop(action, title='Upload your plan', hint='PDF, screenshot or pasted text') -%}
+{# A trip plan to read: drop or choose a file (it sends right away), or paste the text. #}
+<form method="post" action="{{ action }}" enctype="multipart/form-data" class="plandrop">
+  <label class="drop">
+    <input type="file" name="files" multiple accept=".pdf,application/pdf,image/png,image/jpeg,image/gif,image/webp,.txt,text/plain" onchange="if (this.files.length) { this.closest('label').classList.add('busy'); this.form.submit(); }">
+    <b>{{ title }}</b>
+    <span>{{ hint }}</span>
+    <span class="sending">Sending…</span>
+  </label>
+  <details class="paste"><summary>or paste the text</summary>
+    <textarea name="text" rows="6" placeholder="Paste the itinerary here" aria-label="The plan's text"></textarea>
+    <button class="b pri" type="submit">Read it</button>
+  </details>
+</form>
+{%- endmacro %}

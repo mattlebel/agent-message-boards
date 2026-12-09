@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% from "macros.html" import plan_drop %}
+{% block title %}Check your plan{% endblock %}
+
+{% macro pline(r) -%}
+{# One line of the plan in the day-by-day preview: ticked to add, or already on the trip. #}
+{% if r.status == 'same' %}
+<div class="pl same"><span class="ck0" aria-hidden="true"></span><i>{{ r.when }}</i><span>{% if r.tag %}<span class="k">{{ r.tag }}</span>{% endif %}{{ r.title }}<em>ALREADY ON THE TRIP</em></span></div>
+{% else %}
+<label class="pl"><input type="checkbox" name="line" value="{{ r.i }}" data-g="{{ 'changed' if r.status == 'changed' else r.kind }}" checked><i>{{ r.when }}</i><span>{% if r.tag %}<span class="k">{{ r.tag }}</span>{% endif %}{{ r.title }}{% if r.status == 'changed' %}<em class="chg">CHANGED · {{ r.change }}</em>{% endif %}</span></label>
+{% endif %}
+{%- endmacro %}
+
+{% macro pday(d) -%}
+<div class="day">
+  <div class="dl">DAY {{ d.n }}<b>{{ d.date.strftime('%a %b %-d') }}</b>{{ d.place }}{% if d.stay %} · {{ d.stay }}{% endif %}</div>
+  <div>{% for r in d.lines %}{{ pline(r) }}{% else %}<p class="small muted nothing">Nothing on this day in the plan.</p>{% endfor %}</div>
+</div>
+{%- endmacro %}
+
+{% macro stop_tag(st) -%}{{ 'NEW' if st.status == 'new' else ('CHANGED' if st.status == 'changed' else 'OVERLAPS YOURS') }}{%- endmacro %}
+
+{% block content %}
+<div class="trip-page plan-check">
+<p class="crumb"><a href="/trips">Trips</a> › {% if trip %}<a href="/trips/{{ trip.id }}">{{ trip.name }}</a>{% else %}New trip{% endif %} › Check your plan</p>
+<div class="trip-head"><h2>{% if rv and rv.newer %}Check your newer plan{% else %}Check your plan{% endif %}</h2></div>
+<p class="sub">{{ up.filename }}{% if up.pages > 1 %} · {{ up.pages }} pages{% endif %}{% if rv and rv.newer %} · compared with what's on the trip{% endif %}</p>
+
+{% if up.status == 'reading' %}
+<div class="reading" data-refresh>
+  <p><b>Reading your plan</b></p>
+  <div class="bar"><i></i></div>
+  <p class="small muted">About 30 seconds. You can leave this page; the review will be waiting on {% if trip %}the trip{% else %}your Trips list{% endif %}.</p>
+  <form method="post" action="/trip-uploads/{{ up.id }}/cancel"><button class="linkbtn" type="submit">Cancel</button></form>
+</div>
+
+{% elif up.status == 'error' %}
+<div class="plan-note error"><span>{{ up.error }}</span></div>
+{{ plan_drop('/trips/%d/plan-upload' % trip.id if trip else '/trip-uploads', 'Try again') }}
+
+{% elif up.status == 'added' %}
+<div class="plan-note"><span>{{ up.result.message }}</span><a class="b pri" href="/trips/{{ up.trip_id }}">See the trip</a></div>
+
+{% elif up.status != 'ready' %}
+<p class="muted">{{ 'Undone' if up.status == 'undone' else 'Cancelled' }}. Nothing from this plan is on {% if trip %}the trip{% else %}a trip{% endif %}.
+  <a class="lk" href="{{ '/trips/%d' % trip.id if trip else '/trips' }}">Back</a></p>
+
+{% else %}{% set c = rv.counts %}
+<form method="post" action="/trip-uploads/{{ up.id }}/add" class="pc-form" data-plan data-newer="{{ 1 if rv.newer else 0 }}">
+<div class="pc-cols">
+  <div class="pc-main">
+  {% if rv.newer %}
+    {% set changes = (rv.stops | selectattr('status', 'in', ['new', 'changed', 'clash']) | list) + (rv.lines | selectattr('status', 'in', ['new', 'changed']) | list) %}
+    {% if not changes %}<p>Nothing new: everything in this plan is already on the trip.</p>{% endif %}
+    <div class="pdiff">
+      {% for st in rv.stops if st.status in ('new', 'changed', 'clash') %}
+      <label class="drow {{ st.status }}"><input type="checkbox" name="stop" value="{{ st.i }}" data-g="{{ 'stopchg' if st.status == 'changed' else 'stop' }}" {% if st.status != 'clash' %}checked{% endif %}>
+        <span>Stop · <b>{{ st.city }}</b> · {{ st.dates }}{% if st.stay %} · {{ st.stay }}{% endif %}{% if st.change %}<small>{{ st.change }}</small>{% endif %}{% if st.note %}<small>{{ st.note }}</small>{% endif %}</span>
+        <em>{{ stop_tag(st) }}</em></label>
+      {% endfor %}
+      {% for r in rv.lines if r.status in ('new', 'changed') %}
+      <label class="drow {{ r.status }}"><input type="checkbox" name="line" value="{{ r.i }}" data-g="{{ 'changed' if r.status == 'changed' else r.kind }}" checked>
+        <span>{{ r.day }}{% if r.when %} · {{ r.when }}{% endif %} · {% if r.tag %}<span class="k">{{ r.tag }}</span>{% endif %}{{ r.title }}{% if r.change %}<small>{{ r.change }}</small>{% endif %}</span>
+        <em>{{ 'NEW' if r.status == 'new' else 'CHANGED' }}</em></label>
+      {% endfor %}
+      {% for st in rv.kept_stops %}
+      <div class="drow kept"><span>Stop · {{ st.city }} · {{ stop_dates(st) }}</span><em>NOT IN NEW PLAN · KEPT</em></div>
+      {% endfor %}
+      {% for it in rv.kept_lines %}
+      <div class="drow kept"><span>{{ it.starts_at.strftime('%a %b %-d') if it.starts_at else 'No day' }}{% if line_time(it) %} · {{ line_time(it) }}{% endif %} · {{ it.title }}</span><em>NOT IN NEW PLAN · KEPT</em></div>
+      {% endfor %}
+      {% if c.lines_same %}<div class="drow same"><span>{{ c.lines_same }} other line{{ 's' if c.lines_same != 1 }}</span><em>ALREADY THERE</em></div>{% endif %}
+      {% if c.lines_removed %}<div class="drow same"><span>{{ c.lines_removed }} line{{ 's' if c.lines_removed != 1 }} you took off the trip</span><em>STAY REMOVED</em></div>{% endif %}
+    </div>
+    <p class="small muted">Untick anything you don't want. A line that's no longer in the plan stays on the trip until you remove it there (×).</p>
+  {% else %}
+    {% if rv.stops %}
+    <div class="route pc-route" aria-label="Route">
+      {% for st in rv.stops %}
+      {% if st.status == 'same' %}<span class="stop same"><b>{{ st.city }}</b>{{ st.dates }}{% if st.stay %} · {{ st.stay | truncate(28, True, '…') }}{% endif %}<em>ALREADY ON THE TRIP</em></span>
+      {% else %}<label class="stop {{ st.status }}" title="{{ st.city }}, {{ st.dates }}{% if st.stay %}, {{ st.stay }}{% endif %}"><input type="checkbox" name="stop" value="{{ st.i }}" data-g="{{ 'stopchg' if st.status == 'changed' else 'stop' }}" {% if st.status != 'clash' %}checked{% endif %} aria-label="Add {{ st.city }}, {{ st.dates }}"><b>{{ st.city }}</b>{{ st.dates }}{% if st.stay %} · {{ st.stay | truncate(28, True, '…') }}{% endif %}{% if st.note %}<em>{{ st.note }}</em>{% endif %}</label>{% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% for d in rv.days %}{{ pday(d) }}{% endfor %}
+    {% if rv.folded %}
+    <details class="fold"><summary>+ Days {{ rv.folded[0].n }} to {{ rv.folded[-1].n }}, {{ rv.folded_lines }} more line{{ 's' if rv.folded_lines != 1 }}</summary>
+      {% for d in rv.folded %}{{ pday(d) }}{% endfor %}
+    </details>
+    {% endif %}
+    {% if rv.undated %}
+    <div class="day"><div class="dl">PLAN<b>No day yet</b></div><div>{% for r in rv.undated %}{{ pline(r) }}{% endfor %}</div></div>
+    {% endif %}
+    <p class="small muted">Untick anything that's wrong; tap a stop above to leave it out.</p>
+  {% endif %}
+  </div>
+
+  <aside class="pc-rail">
+    {% if not trip %}
+    <h4>THE TRIP</h4>
+    <label>Name <input name="name" value="{{ rv.plan.name or 'New trip' }}" required maxlength="200"></label>
+    <label>Where <input name="destination" value="{{ rv.plan.destination }}" maxlength="300"></label>
+    {% if rv.plan_range %}<p class="small muted">{{ rv.plan_range }}, from your plan.</p>{% endif %}
+    {% endif %}
+
+    {% if rv.dates_differ or rv.set_dates or rv.who_new or rv.notes %}
+    <h4>BEFORE YOU ADD</h4>
+    {% if rv.dates_differ %}
+    <div class="warnbox">
+      <p>Your plan says <b>{{ rv.plan_range }}</b>; the trip says {{ rv.trip_range }}.</p>
+      {% if rv.outside %}<small>Keeping {{ rv.trip_range }} leaves {{ rv.outside }} line{{ 's' if rv.outside != 1 }} without a day.</small>{% endif %}
+      <div class="seg" role="radiogroup" aria-label="Trip dates">
+        <label><input type="radio" name="dates" value="plan" checked> Use {{ rv.plan_range }}</label>
+        <label><input type="radio" name="dates" value="trip"> Keep {{ rv.trip_range }}</label>
+      </div>
+    </div>
+    {% elif rv.set_dates %}<p class="small">The trip gets your plan's dates, {{ rv.plan_range }}.</p>{% endif %}
+    {% if rv.who_new %}<label class="opt"><input type="checkbox" name="who" value="1" checked><span>Who's going: {{ rv.travelers }} <small>to the trip</small></span></label>{% endif %}
+    {% if rv.notes %}
+    <label class="opt"><input type="checkbox" name="notes" value="1" checked><span>Good to know: {{ rv.notes | length }} tip{{ 's' if rv.notes | length != 1 }} <small>to Notes</small></span></label>
+    <details class="tips"><summary>See them</summary><ul>{% for t in rv.notes %}<li>{{ t }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% endif %}
+
+    <h4>WILL BE ADDED</h4>
+    <ul class="tally">
+    {% if rv.newer %}
+      <li><b data-count="stop,flight,train,stay,plan">{{ c.stops_new + c.lines_new }}</b> new</li>
+      <li><b data-count="changed,stopchg">{{ c.lines_changed + c.stops_changed }}</b> updated</li>
+      <li class="muted">Nothing is removed</li>
+    {% else %}
+      {% if c.stops_new or c.stops_clash %}<li><b data-count="stop">{{ c.stops_new }}</b> stop{{ 's' if c.stops_new != 1 }} with their stays <small>route</small></li>{% endif %}
+      {% if c.flights or c.trains %}<li><b data-count="flight">{{ c.flights }}</b> flight and <b data-count="train">{{ c.trains }}</b> train lines on their days</li>{% endif %}
+      {% if c.plans %}<li><b data-count="plan,stay">{{ c.plans }}</b> plans, check-ins and meals <small data-off></small></li>{% endif %}
+      {% if c.lines_same or c.stops_same %}<li class="muted">{{ c.lines_same + c.stops_same }} already on the trip</li>{% endif %}
+    {% endif %}
+    </ul>
+    <div class="addbar">
+      <button class="b pri" type="submit" data-addlabel>{{ rv.label }}</button>
+      <button class="b" type="submit" formaction="/trip-uploads/{{ up.id }}/cancel" formnovalidate>Cancel</button>
+    </div>
+    <p class="small muted">Nothing goes on the trip until you tap Add, and Undo takes it all back out.{% if up.cost_usd %} Reading it cost {{ '%.0f' % (up.cost_usd * 100) if up.cost_usd >= 0.01 else 'under 1' }}¢.{% endif %}</p>
+  </aside>
+</div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

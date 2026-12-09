@@ -206,3 +206,30 @@ document.addEventListener("click", (ev) => {
     else showToast(j.message, undo);
   });
 })();
+
+// The plan check step: the counts and the Add button follow the ticks. (trip_plans.add_label says the same.)
+(function () {
+  const form = document.querySelector("form[data-plan]");
+  if (!form) return;
+  const newer = form.dataset.newer === "1";
+  const n = (groups) => groups.split(",").reduce((sum, g) => sum + form.querySelectorAll(`input[data-g="${g}"]:checked`).length, 0);
+  const plural = (k, word) => `${k} ${word}${k === 1 ? "" : "s"}`;
+  function label() {
+    const stops = n("stop"), lines = n("flight,train,stay,plan"), updates = n("changed,stopchg");
+    if (newer) {
+      const adds = stops + lines;
+      if (adds && updates) return `Add ${adds}, update ${updates}`;
+      return adds ? `Add ${adds}` : (updates ? `Update ${updates}` : "Add to the trip");
+    }
+    const said = [stops ? plural(stops, "stop") : "", lines ? plural(lines, "line") : ""].filter(Boolean).join(" and ");
+    return said ? `Add ${said}` : "Add to the trip";
+  }
+  function update() {
+    form.querySelectorAll("[data-count]").forEach((el) => { el.textContent = n(el.dataset.count); });
+    const off = form.querySelectorAll('input[name="line"]:not(:checked)').length;
+    form.querySelectorAll("[data-off]").forEach((el) => { el.textContent = off ? `${off} unticked` : ""; });
+    form.querySelectorAll("[data-addlabel]").forEach((el) => { el.textContent = label(); });
+  }
+  form.addEventListener("change", update);
+  update();
+})();

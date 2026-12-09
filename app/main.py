@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -20,8 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import (config, emailer, ingest, jobs, llm, ops, races, reading, settings_store, strava, style, travel, trips,
-                 wallet, youtube)
+from app import (config, emailer, ingest, jobs, llm, ops, races, reading, settings_store, strava, style, travel,
+                 trip_plans, trips, wallet, youtube)
 from app.auth import (
     LoginRequired, can_send_link, current_user, email_allowed, make_login_token, peek_login_token,
     redeem_login_token, require_user, safe_next,
@@ -30,7 +30,7 @@ from app.db import get_session, init_db, session_scope, utcnow
 from app.inbound import process_inbound, record_webhook_event
 from app.models import (
     InboundEmail, Item, JobRun, LlmCall, Newsletter, Race, RaceDate, ReadingItem, Source, Topic, Trip, TripItem,
-    TripStop, TripTask, WalletCard, YoutubeChannel,
+    TripStop, TripTask, TripUpload, WalletCard, YoutubeChannel,
 )
 from app.seed import run_migrations, seed
 from app.sources import KINDS, LIST_FIELDS, NUMERIC_FIELDS
@@ -507,7 +507,8 @@ def trips_page(request: Request, user=Depends(require_user), session: Session = 
             bits.append(f"{n_tasks} task{'s' if n_tasks != 1 else ''}")
         meta[t.id] = " · ".join(b for b in bits if b)
     return render(request, "trips.html", upcoming=upcoming, past=past[::-1][:10], unsorted=trips.unsorted(session),
-                  countdown=trips.countdown, when_label=trips.when_label, kind_labels=trips.KIND_LABELS, meta=meta)
+                  countdown=trips.countdown, when_label=trips.when_label, kind_labels=trips.KIND_LABELS, meta=meta,
+                  waiting=trip_plans.waiting(session), plan_summary=trip_plans.summary)
 
 
 def _research_bg(session: Session, trip_id: int) -> None:
@@ -647,8 +648,10 @@ def trip_page(request: Request, trip_id: int, tab: str = "days", user=Depends(re
                   book_subjects={c.id: session.get(Subject, c.subject_id) for c in book},
                   tasks=trips.tasks_for(session, trip), task_plan=trips.task_plan, task_picks=trips.task_picks,
                   countdown=trips.countdown, when_label=trips.when_label, time_label=trips.time_label,
-                  stop_dates=trips.stop_dates, kind_labels=trips.KIND_LABELS, booking_kinds=trips.BOOKING_KINDS,
-                  needs_booking=trips.NEEDS_BOOKING,
+                  line_time=trips.line_time, stop_dates=trips.stop_dates, kind_labels=trips.KIND_LABELS,
+                  booking_kinds=trips.BOOKING_KINDS, needs_booking=trips.NEEDS_BOOKING,
+                  plan_notice=trip_plans.notice(session, trip.id), plan_summary=trip_plans.summary,
+                  had_plan=trip_plans.latest_added(session, trip.id) is not None,
                   area_label=lambda a: cos_cards.AREA_LABELS.get(a or "other", ""), nav="trips")
 
 
@@ -739,7 +742,7 @@ def trip_item_act(request: Request, item_id: int, verb: str = Form(...), arg: st
     if verb == "undo":
         if item.dismissed:
             item.dismissed = False
-        elif item.kind in ("plan", "tobook") and item.source != "manual":
+        elif item.kind in ("plan", "tobook") and item.source not in ("manual", "plan"):
             book = session.scalar(select(Subject).where(Subject.key == cos_cards.subject_key("trips", str(trip.id), "book", item.title)))
             trips.undo_idea(session, {"item_id": item.id, "kind": "idea",
                                       "starts_at": item.starts_at.isoformat() if item.starts_at else None,
@@ -747,7 +750,7 @@ def trip_item_act(request: Request, item_id: int, verb: str = Form(...), arg: st
         message = "Undone."
     elif verb == "dismiss":
         item.dismissed = True
-        message = "Removed." if item.kind in trips.BOOKING_KINDS + ("plan",) else "Got it. Not for you."
+        message = "Removed." if item.kind in trips.LINE_KINDS else "Got it. Not for you."
     else:
         message, undo = trips.act_on_idea(session, item, verb, trips._day0(_date(arg)) if arg else None)
         line = undo.get("line")
@@ -818,13 +821,7 @@ def trip_note(trip_id: int, title: str = Form(...), url: str = Form(""), user=De
 def trip_delete(request: Request, trip_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
     trip = session.get(Trip, trip_id)
     if trip:
-        for it in session.scalars(select(TripItem).where(TripItem.trip_id == trip_id)):
-            session.delete(it)
-        for task in session.scalars(select(TripTask).where(TripTask.trip_id == trip_id)):
-            session.delete(task)
-        for stop in session.scalars(select(TripStop).where(TripStop.trip_id == trip_id)):
-            session.delete(stop)
-        session.delete(trip)
+        trips.delete_trip(session, trip)
         session.commit()
         flash(request, f"Deleted {trip.name}.")
     return back("/trips")
@@ -847,6 +844,131 @@ def trip_item_dismiss(request: Request, item_id: int, user=Depends(require_user)
         item.dismissed = True
         session.commit()
     return back(request.headers.get("referer") or "/trips")
+
+
+# --- trip plans you upload (app/trip_plans.py) -----------------------------------------------------------
+
+
+async def _start_plan_upload(request: Request, background: BackgroundTasks, session: Session, trip_id: int | None,
+                             files: list[UploadFile], text: str, back_to: str) -> RedirectResponse:
+    """Check what was sent, then read it in the background and go to the check step (it waits there)."""
+    parts, names, pages, size = [], [], 0, 0
+    text = text.strip()
+    for f in [f for f in files or [] if f is not None and f.filename][:trip_plans.MAX_FILES + 1]:
+        data = await f.read()
+        size += len(data)
+        media = trip_plans.sniff(data)
+        if media is None or (media == "text/plain" and not f.filename.lower().endswith((".txt", ".md", ".text", ".csv"))):
+            flash(request, f"I can't read {f.filename}. Use a PDF, a screenshot (PNG or JPEG), or paste the plan's text.")
+            return back(back_to)
+        if media == "text/plain":
+            text = (text + "\n\n" + data.decode("utf-8")).strip()
+        else:
+            parts.append((media, data))
+            pages += trip_plans.pdf_pages(data) if media == "application/pdf" else 1
+        names.append(f.filename)
+    if len(names) > trip_plans.MAX_FILES:
+        flash(request, f"That's more than {trip_plans.MAX_FILES} files. Send the plan as one PDF, or fewer screenshots.")
+        return back(back_to)
+    if size > trip_plans.MAX_BYTES:
+        flash(request, "That's over 20 MB. Send a smaller PDF, or paste the plan's text.")
+        return back(back_to)
+    if not parts and not text:
+        flash(request, "Choose the plan (a PDF or screenshot), or paste its text.")
+        return back(back_to)
+    up = TripUpload(trip_id=trip_id, filename=(", ".join(names) or "Pasted text")[:300], pages=pages)
+    session.add(up)
+    session.commit()
+    background.add_task(run_bg, trip_plans.read, up.id, parts, text)
+    return back(f"/trip-uploads/{up.id}")
+
+
+@app.post("/trips/{trip_id}/plan-upload")
+async def trip_plan_upload(request: Request, background: BackgroundTasks, trip_id: int,
+                           files: list[UploadFile] = File(default=[]), text: str = Form(""),
+                           user=Depends(require_user), session: Session = Depends(get_session)):
+    if session.get(Trip, trip_id) is None:
+        raise HTTPException(404)
+    return await _start_plan_upload(request, background, session, trip_id, files, text, f"/trips/{trip_id}")
+
+
+@app.post("/trip-uploads")
+async def trips_plan_upload(request: Request, background: BackgroundTasks, files: list[UploadFile] = File(default=[]),
+                            text: str = Form(""), user=Depends(require_user), session: Session = Depends(get_session)):
+    """Start a trip from a plan: the check step makes the trip when you tap Add."""
+    return await _start_plan_upload(request, background, session, None, files, text, "/trips")
+
+
+def _upload(session: Session, upload_id: int) -> TripUpload:
+    up = session.get(TripUpload, upload_id)
+    if up is None:
+        raise HTTPException(404)
+    return up
+
+
+@app.get("/trip-uploads/{upload_id}", response_class=HTMLResponse)
+def trip_upload_page(request: Request, upload_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+    up = trip_plans.settle(session, _upload(session, upload_id))
+    trip = session.get(Trip, up.trip_id) if up.trip_id else None
+    rv = trip_plans.review(session, up) if up.status == "ready" else None
+    return render(request, "trip_upload.html", up=up, trip=trip, rv=rv, nav="trips", plan_summary=trip_plans.summary,
+                  stop_dates=trips.stop_dates, line_time=trips.line_time)
+
+
+@app.post("/trip-uploads/{upload_id}/add")
+async def trip_upload_add(request: Request, background: BackgroundTasks, upload_id: int, user=Depends(require_user),
+                          session: Session = Depends(get_session)):
+    up = _upload(session, upload_id)
+    if up.status != "ready":
+        flash(request, "That plan was already added or cancelled.")
+        return back(f"/trips/{up.trip_id}" if up.trip_id else "/trips")
+    form = await request.form()
+
+    def picked(name: str) -> set[int]:
+        return {int(v) for v in form.getlist(name) if str(v).isdigit()}
+
+    new_trip = up.trip_id is None
+    trip, _message = trip_plans.add(session, up, stops=picked("stop"), lines=picked("line"),
+                                   dates=str(form.get("dates") or "plan"), who=bool(form.get("who")),
+                                   notes=bool(form.get("notes")), name=str(form.get("name") or ""),
+                                   destination=str(form.get("destination") or ""))
+    session.commit()
+    if new_trip:
+        background.add_task(run_bg, _research_bg, trip.id)
+    return back(f"/trips/{trip.id}")  # the trip page says what was added, with Undo
+
+
+@app.post("/trip-uploads/{upload_id}/undo")
+def trip_upload_undo(request: Request, upload_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+    up = _upload(session, upload_id)
+    if up.status != "added":
+        return back(f"/trips/{up.trip_id}" if up.trip_id else "/trips")
+    latest = trip_plans.latest_added(session, up.trip_id)
+    if latest is not None and latest.id != up.id:
+        flash(request, "Only the latest plan you added can be undone.")
+        return back(f"/trips/{up.trip_id}")
+    message, goto = trip_plans.undo(session, up)
+    session.commit()
+    flash(request, message)
+    return back(goto)
+
+
+@app.post("/trip-uploads/{upload_id}/cancel")
+def trip_upload_cancel(request: Request, upload_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+    up = _upload(session, upload_id)
+    if up.status in ("reading", "ready", "error"):
+        up.status = "cancelled"
+        session.commit()
+        flash(request, "Cancelled. Nothing was added.")
+    return back(f"/trips/{up.trip_id}" if up.trip_id else "/trips")
+
+
+@app.post("/trip-uploads/{upload_id}/hide")
+def trip_upload_hide(upload_id: int, user=Depends(require_user), session: Session = Depends(get_session)):
+    up = _upload(session, upload_id)
+    up.result = {**(up.result or {}), "hidden": True}
+    session.commit()
+    return back(f"/trips/{up.trip_id}" if up.trip_id else "/trips")
 
 
 # --- travel (trip reports by region) --------------------------------------------------------

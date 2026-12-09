@@ -179,12 +179,14 @@ def generate(
     critical: bool = False,
     fake: Optional[Callable[[], Any]] = None,
     model: Optional[str] = None,
+    attachments: Optional[list[dict]] = None,
 ) -> LlmResult:
     """Call Claude.
 
     role picks the model from Settings (leader, fast, search, ...).
     critical=True ignores the daily budget (urgent checks and the Chief of Staff's emails must go out).
     schema returns a validated pydantic object in .parsed.
+    attachments are content blocks (a PDF document, images) that go before the user text.
     """
     with SessionLocal() as s:
         # An explicit model (e.g. a source set to Haiku) wins over the role's model from Settings.
@@ -206,7 +208,7 @@ def generate(
         "model": model,
         "max_tokens": max_tokens,
         "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        "messages": [{"role": "user", "content": user}],
+        "messages": [{"role": "user", "content": (list(attachments) + [{"type": "text", "text": user}]) if attachments else user}],
     }
     if effort:
         kwargs["output_config"] = {"effort": effort}

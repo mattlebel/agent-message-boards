@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import cos_card, inplace_ui with context %}
+{% from "macros.html" import cos_card, inplace_ui, plan_drop with context %}
 {% block title %}{{ trip.name }}{% endblock %}
 
 {% macro idea_box(i, mark) -%}
@@ -21,8 +21,8 @@
 
 {% macro line(r, show_date=False) -%}
 <div class="ln {% if r.kind == 'plan' %}hl{% endif %}" data-item>
-  <i>{% if show_date and r.starts_at %}{{ when_label(r.starts_at) }}{% else %}{{ time_label(r.starts_at) }}{% endif %}</i>
-  <span>{% if r.kind in booking_kinds %}<span class="k">{{ kind_labels[r.kind] | upper }}</span>{% endif %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</span>
+  <i>{% if show_date and r.starts_at %}{{ when_label(r.starts_at) }}{% else %}{{ line_time(r) }}{% endif %}</i>
+  <span>{% if r.kind in booking_kinds or r.kind == 'train' %}<span class="k">{{ kind_labels[r.kind] | upper }}</span>{% endif %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</span>
   <form method="post" action="/trip-items/{{ r.id }}/act"><input type="hidden" name="verb" value="dismiss"><input type="hidden" name="back" value="{{ here }}"><button class="x" type="submit" title="Remove from the plan" aria-label="Remove {{ r.title }}">×</button></form>
 </div>
 {%- endmacro %}
@@ -37,9 +37,24 @@
 <div class="route" aria-label="Route">{% for st in stops %}<span class="stop {% if here_stop and st.id == here_stop.id %}now{% endif %}"><b>{{ st.city }}</b>{{ stop_dates(st) }}</span>{% endfor %}</div>
 {% endif %}
 
+{% if plan_notice %}{% set pn = plan_notice %}
+<div class="plan-note {{ pn.status }}" {% if pn.status == 'reading' %}data-refresh{% endif %}>
+  {% if pn.status == 'reading' %}<span>Reading your plan ({{ pn.filename }}). It takes about 30 seconds; this page refreshes itself.</span>
+  {% elif pn.status == 'ready' %}<span>Your plan is ready to check: {{ plan_summary(pn) }}.</span><a class="b pri" href="/trip-uploads/{{ pn.id }}">Check and add</a>
+  {% elif pn.status == 'error' %}<span>I couldn't use your plan. {{ pn.error }}</span><a class="lk" href="/trip-uploads/{{ pn.id }}">Details</a>
+  {% else %}<span>{{ pn.result.message or 'Added your plan.' }}</span>
+    <span class="brow"><form method="post" action="/trip-uploads/{{ pn.id }}/undo"><button class="linkbtn" type="submit">Undo</button></form>
+    <form method="post" action="/trip-uploads/{{ pn.id }}/hide"><button class="x" type="submit" title="Hide this" aria-label="Hide this">×</button></form></span>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="stops-wrap">
 <details class="stops" {% if not stops %}open{% endif %}>
   <summary>{% if stops %}Cities and stays{% else %}Add the cities, by date{% endif %}</summary>
-  {% if not stops %}<p class="small muted">Where you sleep each night: the board uses it to put ideas on the right day. Forwarded hotel confirmations fill in stays on their own.</p>{% endif %}
+  {% if not stops %}<p class="small muted">Where you sleep each night: the board uses it to put ideas on the right day. Forwarded hotel confirmations fill in stays on their own.</p>
+  {{ plan_drop('/trips/%d/plan-upload' % trip.id) }}
+  <p class="or">or type the cities instead</p>{% endif %}
   {% if stops %}
   <table class="tbl">
     <thead><tr><th>City</th><th>Nights</th><th>Stay</th><th></th></tr></thead>
@@ -66,6 +81,14 @@
     <span class="brow"><button class="b pri" type="submit">+ Add a stop</button></span>
   </form>
 </details>
+{% if stops %}<a class="lk upl-link" href="#upload">{{ 'Upload a newer plan' if had_plan else 'Upload your plan' }}</a>{% endif %}
+</div>
+{% if stops %}
+<div id="upload" class="upl-box">
+  {{ plan_drop('/trips/%d/plan-upload' % trip.id, 'Upload a newer plan' if had_plan else 'Upload your plan') }}
+  <p class="small muted">{% if had_plan %}It's compared with what's on the trip: you'll see what's new and what changed, and nothing is removed.{% else %}You'll check everything it found before it's added.{% endif %} <a href="#">Close</a></p>
+</div>
+{% endif %}
 
 <form method="post" action="/trips/{{ trip.id }}/task" class="ask">
   <input name="text" required maxlength="2000" placeholder="Ask the board about this trip…" aria-label="Ask the board about this trip">

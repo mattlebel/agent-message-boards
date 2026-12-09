@@ -337,7 +337,7 @@ def _trip_box(session: Session, when: str) -> _TripBox:
         label += f" · {here.city}" if here else ""
         items = "".join(
             f'<tr><td style="font:400 13px/1.45 {SANS};color:{MUTED};width:68px;vertical-align:top;white-space:nowrap">'
-            f'{_esc(trips.time_label(r.starts_at))}</td><td style="font:400 14.5px/1.45 {SANS};color:{INK}">{_esc(r.title)}</td></tr>'
+            f'{_esc(trips.line_time(r))}</td><td style="font:400 14.5px/1.45 {SANS};color:{INK}">{_esc(r.title)}</td></tr>'
             for r in lines) or f'<tr><td style="font:400 14px/1.45 {SANS};color:{MUTED}">Nothing planned yet.</td></tr>'
         plan_html = (f'<div style="border-top:1px solid {LINE};padding-top:10px;margin-top:2px">'
                      f'<div style="font:600 11px/1.3 {SANS};letter-spacing:.09em;text-transform:uppercase;color:{MUTED};margin:0 0 6px">{_esc(label)}</div>'

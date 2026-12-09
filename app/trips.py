@@ -25,8 +25,10 @@ log = logging.getLogger(__name__)
 
 ADDRESSES = {"travel-planning", "trips", "trip"}
 BOOKING_KINDS = ("flight", "hotel", "reservation")
-KIND_LABELS = {"flight": "Flight", "hotel": "Stay", "reservation": "Booking", "event": "Event",
+LINE_KINDS = BOOKING_KINDS + ("train", "plan")  # what shows as a line on a day; a train comes from an uploaded plan
+KIND_LABELS = {"flight": "Flight", "hotel": "Stay", "reservation": "Booking", "train": "Train", "event": "Event",
                "idea": "Idea", "note": "Note", "plan": "Plan", "tobook": "To book"}
+PARTS_OF_DAY = ("All day", "Morning", "Afternoon", "Evening", "Night")  # an uploaded line with no time keeps one
 NEEDS_BOOKING = "Needs booking"  # in an idea's details: adding it to the plan also puts it on To book
 
 
@@ -331,7 +333,7 @@ def fit_day(trip: Trip, stops: list[TripStop], when: datetime | None, city: str 
 def plan_lines(session: Session, trip: Trip) -> list[TripItem]:
     """Bookings and plan lines, by time; a line with no time sorts after the timed ones that day."""
     rows = session.scalars(select(TripItem).where(TripItem.trip_id == trip.id, TripItem.dismissed.is_(False),
-                                                  TripItem.kind.in_(BOOKING_KINDS + ("plan",))))
+                                                  TripItem.kind.in_(LINE_KINDS)))
     return sorted(rows, key=lambda r: (r.starts_at is None, _day0(r.starts_at) or datetime.max,
                                        (r.starts_at.hour, r.starts_at.minute) == (0, 0) if r.starts_at else True,
                                        r.starts_at or datetime.max, r.id))
@@ -347,6 +349,26 @@ def time_label(dt: datetime | None) -> str:
     if not dt or (dt.hour, dt.minute) == (0, 0):
         return ""
     return f"{dt:%-I:%M %p}"
+
+
+def line_time(item: TripItem) -> str:
+    """A line's time, or the part of the day an uploaded plan gave it ('All day')."""
+    return time_label(item.starts_at) or (item.details if item.source == "plan" and item.details in PARTS_OF_DAY else "")
+
+
+def place_on(stops: list[TripStop], d: datetime) -> str:
+    """Where you are on a day: 'Tokyo', 'Osaka → Hakone', 'Leaving Tokyo', or 'Travel to Tokyo' before the first night."""
+    here, before = stop_on(stops, d), stop_on(stops, d - timedelta(days=1))
+    if here and before and before.city != here.city:
+        return f"{before.city} → {here.city}"
+    if here:
+        return here.city
+    if before:
+        return f"Leaving {before.city}"
+    first = next((st for st in stops if st.start_date), None)
+    if first and d.date() < first.start_date.date():
+        return f"Travel to {first.city}"
+    return ""
 
 
 def idea_cards(session: Session, trip: Trip) -> dict:
@@ -402,16 +424,8 @@ def days(session: Session, trip: Trip) -> list[dict]:
     out = []
     d, n = start, 1
     while d <= end and n <= 60:
-        here, before = stop_on(stops, d), stop_on(stops, d - timedelta(days=1))
-        if here and before and before.city != here.city:
-            place = f"{before.city} → {here.city}"
-        elif here:
-            place = here.city
-        elif before:
-            place = f"Leaving {before.city}"
-        else:
-            place = ""
-        out.append({"n": n, "date": d, "place": place, "stay": here.stay if here else "",
+        here = stop_on(stops, d)
+        out.append({"n": n, "date": d, "place": place_on(stops, d), "stay": here.stay if here else "",
                     "lines": [r for r in lines if r.starts_at and _day0(r.starts_at) == d],
                     "ideas": [i for i in ideas if i["day"] == d]})
         d, n = d + timedelta(days=1), n + 1
@@ -545,6 +559,17 @@ def card_verb(session: Session, card, verb: str, arg: str) -> tuple[str, dict]:
         return "Done.", {}
     day = _day0(_parse_when(arg)) if arg else None
     return act_on_idea(session, item, verb, day, ((subj.facts if subj else None) or {}).get("book by", ""))
+
+
+def delete_trip(session: Session, trip: Trip) -> None:
+    """A trip and everything on it: items, tasks, stops, uploaded plans."""
+    from app.models import TripTask, TripUpload
+
+    for model in (TripItem, TripTask, TripStop, TripUpload):
+        for row in session.scalars(select(model).where(model.trip_id == trip.id)):
+            session.delete(row)
+    session.delete(trip)
+    session.flush()
 
 
 def unsorted(session: Session) -> list[TripItem]:
