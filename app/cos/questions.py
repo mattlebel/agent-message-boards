@@ -135,7 +135,11 @@ paused or rebriefed; a line added to their profile), and they can undo it.
 How to write a round:
 - Most questions are one tap (kind "one"): 2 or 3 short answer labels (4 at most), the likeliest first. Labels are
   two to five words, the answer itself ("Not running it", "London only"), never "Yes"/"No" alone when a clearer
-  label fits. An answer that changes nothing has no effects.
+  label fits.
+- Every answer that tells you something saves it, so the rest of the board learns it too: a profile_add line for a
+  fact about them ("Flies economy, upgrades when possible."), or a rule when it's about what to show or skip
+  ("Only flag Inciardi drops in Boston or NYC."). Only an answer that tells you nothing new ("Still waiting to
+  hear") has no effects.
 - Use "many" when they'd pick several from a list (programs they don't use, cities, races): 3 to 8 chips, with
   "on": true on the ones you already know. Its effects use {picked}, e.g. a rule "Skip offers and status matches for
   {picked}". Give a hint saying what it becomes.
@@ -143,7 +147,9 @@ How to write a round:
 - "why" is the small line under the question: where it comes from ("A clash in your rules", "From a reason you
   gave", "Checking a call I made today", "Getting to know you", "A topic that may not fit any more").
 - Plain, friendly, short: under 30 words a question. Call the owner "you". Quote their own words when you can.
-- Never ask what their profile or rules already answer. Never repeat or rephrase a question already asked. Never ask
+- They never see rule or topic numbers: in the question, the labels and "say", name a rule by its words (your rule
+  "Chicago 2027 is a priority race"), never "rule 8". The ids go only in rule_id and topic_id.
+- Never ask what their profile, rules or trip notes already answer. Never repeat or rephrase a question already asked. Never ask
   about anything under "Don't ask about".
 - Use rule and topic ids exactly as listed. rule_edit's text is the full new wording. topic_add needs a name, a brief
   (text) and a web search query. profile_add is one line about them, written as a fact ("No pets.").
@@ -202,7 +208,8 @@ def _context(session: Session) -> str:
             f"- {area}: " + ", ".join(f"{n} {w}" for w, n in sorted(counts.items())) for area, counts in sorted(taps.items()))
             or "(none)"),
         "Cards from the last day:\n" + ("\n".join(f"- ({c.kind}, {c.status}) {c.title}" for c in new_cards) or "(none)"),
-        "Trips: " + ("; ".join(trips.describe(t) for t in trips.upcoming(session)) or "none"),
+        "Trips: " + ("; ".join(trips.describe(t) + (f", notes: \"{' '.join(t.notes.split())[:300]}\"" if t.notes else "")
+                               for t in trips.upcoming(session)) or "none"),
         "Races they're aiming at: " + ("; ".join(f"{r.name} ({r.status}{', ' + r.notes[:120] if r.notes else ''})"
                                                  for r in races.active_races(session)) or "none"),
         "Subjects on file (for mute prefixes):\n" + leader.subjects_context(session, 30),
@@ -240,7 +247,7 @@ def _fake_round() -> _Round:
     ])
 
 
-def _effects(raw: list[_Effect], rule_ids: set[int], topic_ids: set[int]) -> list[dict]:
+def _effects(raw: list[_Effect], rules: dict[int, str], topic_ids: set[int]) -> list[dict]:
     from app.cos.leader import AREAS
 
     out = []
@@ -248,10 +255,10 @@ def _effects(raw: list[_Effect], rule_ids: set[int], topic_ids: set[int]) -> lis
         do = (e.do or "").strip()
         if do not in EFFECTS:
             continue
-        d = {"do": do, "say": (e.say or "").strip()[:140]}
+        d = {"do": do, "say": _no_ids((e.say or "").strip(), rules, quote=False)[:140]}
         text = (e.text or "").strip()[:500]
         if do in ("rule_off", "rule_edit"):
-            if e.rule_id not in rule_ids:
+            if e.rule_id not in rules:
                 continue
             d["rule_id"] = e.rule_id
         if do in ("topic_off", "topic_edit"):
@@ -281,23 +288,50 @@ def _effects(raw: list[_Effect], rule_ids: set[int], topic_ids: set[int]) -> lis
     return out
 
 
-def _clean(ask: _Ask, rule_ids: set[int], topic_ids: set[int]) -> dict | None:
+RULE_REF = re.compile(r"\b([Rr])ule #?(\d+)\b(?![/\d])")
+
+
+def _no_ids(s: str, rules: dict[int, str], quote: bool = True) -> str:
+    """They never see rule numbers: 'Rule 22 says' becomes 'Your rule "..." says' (or just 'Rule' in a short line)."""
+    def name(m: re.Match) -> str:
+        rule = rules.get(int(m[2]))
+        if not quote or not rule:
+            return f"{m[1]}ule"
+        return f"{'Y' if m[1] == 'R' else 'y'}our rule “{_short(rule, 60)}”"
+    return RULE_REF.sub(name, s)
+
+
+def _keep_answer(row: dict) -> None:
+    """A one-tap question whose answers change nothing (a get-to-know-you question written without effects): each
+    answer still goes in the profile, so the rest of the board learns it, not just the next round of questions."""
+    if any(o["effects"] for o in row["options"]):
+        return
+    about = row["about"] if row["about"] != row["text"] else ""
+    for o in row["options"]:
+        head = (about[:1].upper() + about[1:]) if about else row["text"].rstrip("?")
+        line = f"{head}: {o['label']}."
+        o["effects"] = [{"do": "profile_add", "say": f"Profile: {_short(line)}", "text": line}]
+
+
+def _clean(ask: _Ask, rules: dict[int, str], topic_ids: set[int]) -> dict | None:
     from app.cos.leader import AREAS
 
     kind = ask.kind if ask.kind in ("one", "many", "words") else "one"
-    text = (ask.text or "").strip()
+    text = _no_ids((ask.text or "").strip(), rules)
     if not text:
         return None
     row = {"kind": kind, "area": ask.area if ask.area in AREAS else "other", "why": (ask.why or "").strip()[:200],
            "text": text[:600], "hint": (ask.hint or "").strip()[:300], "about": (ask.about or text).strip()[:200],
            "options": [], "effects": []}
     if kind == "one":
-        row["options"] = [{"label": o.label.strip()[:60], "effects": _effects(o.effects, rule_ids, topic_ids)}
+        row["options"] = [{"label": _no_ids(o.label.strip(), rules, quote=False)[:60],
+                           "effects": _effects(o.effects, rules, topic_ids)}
                           for o in ask.options if (o.label or "").strip()][:4]
         if len(row["options"]) < 2:
             return None
+        _keep_answer(row)
     else:
-        row["effects"] = _effects(ask.effects, rule_ids, topic_ids)
+        row["effects"] = _effects(ask.effects, rules, topic_ids)
         if not row["effects"]:
             return None
         if kind == "many":
@@ -324,10 +358,10 @@ def _write(session: Session, n: int, kickoff: bool) -> tuple[list[dict], list[di
     except (llm.LlmError, llm.BudgetExceeded) as e:
         log.warning("daily questions not written: %s", e)
         return [], []
-    rule_ids = set(session.scalars(select(Instruction.id)))
+    rules = dict(session.execute(select(Instruction.id, Instruction.text)).all())
     topic_ids = set(session.scalars(select(Topic.id)))
-    asks = [r for r in (_clean(a, rule_ids, topic_ids) for a in res.parsed.questions) if r][:n]
-    extras = [r for r in (_clean(a, rule_ids, topic_ids) for a in res.parsed.extras) if r][:MORE]
+    asks = [r for r in (_clean(a, rules, topic_ids) for a in res.parsed.questions) if r][:n]
+    extras = [r for r in (_clean(a, rules, topic_ids) for a in res.parsed.extras) if r][:MORE]
     ones = [i for i, a in enumerate(asks) if a["kind"] == "one"]
     if ones and ones[0]:  # the email shows the first question, so it has to be a tap
         asks.insert(0, asks.pop(ones[0]))

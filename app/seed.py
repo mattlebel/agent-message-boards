@@ -592,6 +592,38 @@ def _remove_dead_sources(session: Session) -> str:
     return ("removed " + ", ".join(gone)) if gone else "nothing to remove"
 
 
+KICKOFF_ANSWERS = [  # (question id, about, the answer picked, what it saves)
+    (2, "current training", "Easing back in", {"do": "profile_add", "text": "Training: easing back in after NYC."}),
+    (8, "NYC 2027", "Yes, registering", {"do": "profile_add", "text": "Registering for the 2027 NYC Marathon through 9+1."}),
+    (9, "Boston Marathon", "Not sure yet",
+     {"do": "profile_add", "text": "Boston Marathon: not sure yet whether by qualifying time or charity entry."}),
+    (10, "cabin preference", "Economy, upgrades if possible",
+     {"do": "profile_add", "text": "Flies economy, upgrades when possible."}),
+    (7, "Inciardi range", "Boston and NYC only",
+     {"do": "rule_add", "area": "inciardi", "text": "Only flag Inciardi machine and pop-up drops in Boston or NYC."}),
+]
+
+
+def _save_kickoff_answers(session: Session) -> str:
+    """Dec 10, 2026, the owner's go-ahead: five of the first round's answers saved nothing (their buttons had no
+    effects), so only the question writer saw them. Each now goes in the profile or the rules, recorded on its
+    question so the done screen's Undo takes it back. Matched by id, topic and answer, so nothing else is touched."""
+    from app.cos import questions
+    from app.models import Question
+
+    saved = 0
+    for qid, about, label, effect in KICKOFF_ANSWERS:
+        q = session.get(Question, qid)
+        if q is None or q.status != "answered" or q.about != about or (q.answer or {}).get("label") != label or q.changes:
+            continue
+        what = "Profile" if effect["do"] == "profile_add" else "New rule"
+        change = questions._do(session, q, {**effect, "say": f"{what}: {questions._short(effect['text'])}"})
+        if change:
+            q.changes = [change]
+            saved += 1
+    return f"saved {saved} answer{'s' if saved != 1 else ''}"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -617,6 +649,7 @@ MIGRATIONS = [
     ("2026-12-10-drop-old-board", _drop_old_board),
     ("2026-12-09-undated-trip-ideas", _undated_trip_ideas),
     ("2026-12-09-remove-dead-sources", _remove_dead_sources),
+    ("2026-12-10-save-kickoff-answers", _save_kickoff_answers),
 ]
 
 

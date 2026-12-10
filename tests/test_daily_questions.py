@@ -270,3 +270,71 @@ def test_look_back_and_settings():
     with session_scope() as s:
         assert questions.per_day(s) == 10
         settings_store.set(s, "cos_questions_per_day", 8)
+
+
+def test_answers_are_kept_and_rules_named_not_numbered():
+    from datetime import datetime
+
+    from app.models import Trip
+
+    with session_scope() as s:
+        _wipe(s)
+        rule = Instruction(text="Treat the Lakeside Marathon as a priority race", area="races", source="manual")
+        five = Instruction(text="Only mention trips I've planned", area="trips", source="manual")
+        trip = Trip(name="Q test trip", destination="Lisbon", start_date=datetime(2099, 3, 1), end_date=datetime(2099, 3, 8),
+                    notes="Going with\n two friends.")
+        s.add_all([rule, five, trip])
+        s.commit()
+        rules = {rule.id: rule.text, five.id: five.text}
+
+        # a get-to-know-you question written without effects: each answer still goes in the profile
+        row = questions._clean(_Ask(kind="one", about="cabin preference", text="What cabin do you fly?",
+                                    options=[_Option(label="Economy"), _Option(label="Business")]), rules, set())
+        assert row["options"][0]["effects"] == [
+            {"do": "profile_add", "say": "Profile: Cabin preference: Economy", "text": "Cabin preference: Economy."}]
+        no_about = questions._clean(_Ask(kind="one", text="Do you check bags?",
+                                         options=[_Option(label="Always"), _Option(label="Never")]), rules, set())
+        assert no_about["options"][1]["effects"][0]["text"] == "Do you check bags: Never."
+        # one answer that changes something: the others are left alone ("Still waiting" tells us nothing)
+        mixed = questions._clean(_Ask(kind="one", text="Lakeside?", options=[
+            _Option(label="Dropping it", effects=[_Effect(do="rule_off", rule_id=rule.id, say=f"Rule {rule.id} off")]),
+            _Option(label="Still waiting")]), rules, set())
+        assert mixed["options"][1]["effects"] == [] and mixed["options"][0]["effects"][0]["say"] == "Rule off"
+
+        # rule numbers never reach the owner; "5/24 rule" style text is left alone
+        row = questions._clean(_Ask(kind="one", text=f"Rule {rule.id} says Lakeside, but rule #{five.id} says the 5/24 "
+                                                     f"rule {five.id}/24 applies?",
+                                    options=[_Option(label=f"Keep rule {rule.id}"), _Option(label="Drop it")]), rules, set())
+        assert row["text"].startswith("Your rule “Treat the Lakeside Marathon as a priority race” says")
+        assert "your rule “Only mention trips I've planned” says" in row["text"]
+        assert f"rule {five.id}/24" in row["text"] and row["options"][0]["label"] == "Keep rule"
+
+        # the writer sees trip notes, so it doesn't ask who's going
+        assert 'notes: "Going with two friends."' in questions._context(s)
+        s.delete(trip)
+        _wipe(s)
+
+
+def test_first_rounds_unsaved_answers_are_saved_once():
+    from app import seed
+
+    with session_scope() as s:
+        _wipe(s)
+        day = questions.today()
+        for qid, about, label, _ in seed.KICKOFF_ANSWERS:
+            s.add(Question(id=qid, day=day, kind="one", status="answered", text="?", about=about,
+                           answer={"label": label}, changes=[], options=[{"label": label, "effects": []}]))
+        s.get(Question, 9).answer = {"label": "Charity entry"}  # a different answer: left alone
+        s.commit()
+
+        assert seed._save_kickoff_answers(s) == "saved 4 answers"
+        profile = settings_store.get(s, "profile")
+        assert "Flies economy, upgrades when possible." in profile and "Boston Marathon" not in profile
+        rule = s.scalar(select(Instruction).where(Instruction.text.like("Only flag Inciardi%")))
+        assert rule.area == "inciardi" and rule.source == "question"
+        assert s.get(Question, 7).changes == [{"do": "rule_add", "id": rule.id, "say": f"New rule: {questions._short(rule.text)}"}]
+        assert seed._save_kickoff_answers(s) == "saved 0 answers"  # once
+
+        questions.undo(s, s.get(Question, 10))  # the done screen's Undo takes it back
+        assert "Flies economy" not in settings_store.get(s, "profile")
+        _wipe(s)
