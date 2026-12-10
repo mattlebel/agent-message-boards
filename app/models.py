@@ -92,6 +92,16 @@ class Newsletter(Base):
     error: Mapped[str] = mapped_column(Text, default="")
 
 
+class HoodSnapshot(Base):
+    """The app's own source on a Sunday, so the weekly "Under the hood" can show what changed since."""
+
+    __tablename__ = "hood_snapshots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    taken_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    commit: Mapped[str] = mapped_column(String(64), default="")
+    files: Mapped[dict] = mapped_column(JSON, default=dict)  # {"app/llm.py": "...source..."}
+
+
 class LlmCall(Base):
     __tablename__ = "llm_calls"
     id: Mapped[int] = mapped_column(primary_key=True)

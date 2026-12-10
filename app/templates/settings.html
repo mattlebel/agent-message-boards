@@ -36,6 +36,10 @@
     </span>
   </div>
   <div class="srow">
+    <label for="s-hood">Under the hood<small>How the board is built: nightly for two weeks from Dec 11, then Sundays</small></label>
+    <input id="s-hood" type="time" name="sched_hood" value="{{ sched.hood }}" required>
+  </div>
+  <div class="srow">
     <label for="s-qn">Questions a day<small>In the morning scan; Sunday's end with a look back</small></label>
     <select id="s-qn" name="questions_per_day">{% for n in (5, 8, 10) %}<option value="{{ n }}" {% if n == values.questions_per_day %}selected{% endif %}>{{ n }}</option>{% endfor %}</select>
   </div>
@@ -55,11 +59,11 @@
     <input id="s-tr" name="trusted_senders" value="{{ values.trusted_senders | join(', ') }}" placeholder="you@gmail.com">
   </div>
   <div class="brow" style="margin-top:12px">
-    {% for which, label in [('urgent', 'urgent card'), ('morning', 'morning scan'), ('daily', 'daily 1:1'), ('weekly', 'weekly 1:1')] %}
+    {% for which, label in [('urgent', 'urgent card'), ('morning', 'morning scan'), ('daily', 'daily 1:1'), ('weekly', 'weekly 1:1'), ('hood', 'Under the hood')] %}
     <button class="b" type="submit" formaction="/cos/preview/{{ which }}" formnovalidate>Preview: {{ label }}</button>
     {% endfor %}
   </div>
-  <p class="srow-help">A preview emails you the current version now. Nothing is marked as sent, and unsaved changes above aren't saved.</p>
+  <p class="srow-help">A preview emails you the current version now. Nothing is marked as sent, and unsaved changes above aren't saved. The Under the hood preview writes tonight's episode (or the next one), about 20¢.</p>
 
   <div class="gh">How it writes and thinks</div>
   <details class="srules">

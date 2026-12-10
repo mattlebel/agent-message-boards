@@ -34,6 +34,8 @@ old emails are dropped by the `2026-12-10-drop-old-board` migration, which waits
 
 **Reading list.** Paste links on the Reading page, or email them to `read@<inbound domain>`. Each one is summarized (directly, or through Claude's web fetch when a site blocks the server) and comes to your Desk as a Worth knowing card. Anything you write above the link in a read@ email is saved as your note.
 
+**Under the hood.** A nightly 8pm email on how the board is built, written for you as an engineer, mostly about the Claude calls, the agents and the prompts. Fourteen episodes from Fri Dec 11 follow a fixed syllabus (the map, `llm.generate`, structured output, sources, triage, the Chief of Staff's prompt, the checker, learning from taps, the daily questions, email in, research agents, cost, testing, prompting); after that, every Sunday covers what changed in the code that week. Monday to Saturday is a Trace (one real thing followed step by step, with the prompt and tokens at each step) and Sunday is an Essay. Each episode is written at send time by Opus 5.5 (the hidden `hood` model role) from the current source of its files plus the week's call log, job runs and a recent card, about 20¢ a night. Every code excerpt and quote is checked word for word against the source and dropped if it doesn't match; the footer says how many were. Reply with a question and the next episode answers it first. The weekly diff comes from snapshots of the app's own source taken on Sundays (`hood_snapshots`). Time and a preview are under Settings → Your emails. Code: `app/cos/hood.py`.
+
 **Email in: read@ and ask@.** `read@` adds links to the Reading list. `ask@` is the Reply-To on the Chief of Staff's emails: "remind me after the holidays" and "skip NBC stuff" become button actions or standing instructions, and questions get answered with a new card. Both addresses only accept mail from your own domain plus any addresses under Settings → Trusted senders; everything else is ignored and shows as such in the Inbox.
 
 **When jobs fail.** If a scheduled job (a check, an email, the 15-minute urgent check) fails twice in a row, you get one email with both errors, then nothing more about that job for 12 hours.
@@ -117,7 +119,7 @@ python -m pytest -q
 ## Layout
 - `app/sources/`: one fetcher per source kind (`KINDS` drives the add-source form)
 - `app/ingest.py`, `app/triage.py`: fetching, dedupe, scoring, urgent checks
-- `app/cos/`: the Chief of Staff: `leader.py` (what becomes a card), `cards.py` (subjects, buttons, rules), `emails.py` (urgent, morning scan, daily and weekly 1:1), `questions.py` (the daily questions), `replies.py` (replies to its emails), `web.py` (the Desk, Questions, Instructions, Profile, Strava)
+- `app/cos/`: the Chief of Staff: `leader.py` (what becomes a card), `cards.py` (subjects, buttons, rules), `emails.py` (urgent, morning scan, daily and weekly 1:1), `questions.py` (the daily questions), `hood.py` (the Under the hood email), `replies.py` (replies to its emails), `web.py` (the Desk, Questions, Instructions, Profile, Strava)
 - `app/inbound.py`, `app/mailcommands.py`: forwarded newsletters → items; read@ and ask@
 - `app/trips.py`, `app/trip_sheet.py`, `app/trip_plans.py`, `app/races.py`, `app/wallet.py`, `app/reading.py`, `app/travel.py`: the Context pages
 - `app/jobs.py`: the scheduler (`python -m app.jobs tick`)

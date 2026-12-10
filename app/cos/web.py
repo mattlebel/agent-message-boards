@@ -432,6 +432,11 @@ def cos_preview(request: Request, which: str, user=Depends(require_user), sessio
         made = emails.morning(session, send=False)
     elif which == "weekly":
         made = emails.weekly(session, send=False)
+    elif which == "hood":
+        from app.cos import hood
+
+        built = hood.build(session, preview=True)
+        made = built[:2] if built else None
     else:
         card = session.scalar(select(Card).where(Card.kind == "urgent").order_by(Card.id.desc()).limit(1))
         made = emails.urgent(session, card, send=False) if card else None

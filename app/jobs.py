@@ -117,6 +117,13 @@ def cos_weekly(session: Session) -> str:
 # --- bookkeeping ------------------------------------------------------------------------
 
 
+def cos_hood(session: Session) -> str:
+    """Under the hood: tonight's episode on how the board is built."""
+    from app.cos import hood
+
+    return hood.send(session)
+
+
 def run_job(job: str, fn, *args, key: str | None = None) -> str | None:
     """Run fn(session, *args) with a JobRun record. With a key, each slot only runs once."""
     with session_scope() as s:
@@ -203,6 +210,10 @@ def tick(now: datetime | None = None) -> None:
         if sunday and weekly_at <= now < weekly_at + timedelta(hours=6):
             run_job("cos_weekly", cos_weekly, key=f"cos-weekly:{now:%G-W%V}")
 
+        hood_at = _at(now, sched["hood"])
+        if hood_at <= now < hood_at + timedelta(hours=3):
+            run_job("cos_hood", cos_hood, key=f"cos-hood:{day}")
+
         run_hot_quietly()
 
 
@@ -242,6 +253,8 @@ def run_named(name: str, *args) -> str | None:
             return run_job("cos_daily", cos_daily)
         if name == "weekly":
             return run_job("cos_weekly", cos_weekly)
+        if name == "hood":
+            return run_job("cos_hood", cos_hood)
         if name == "triage":
             return run_job("triage", lambda s: f"{triage.triage(s)} scored")
         raise ValueError(f"unknown job {name}")

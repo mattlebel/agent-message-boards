@@ -30,6 +30,7 @@ DEFAULTS: dict[str, Any] = {
         "alerts": "claude-sonnet-5-5",  # deciding whether something is an urgent drop
         "reading": "claude-sonnet-5-5",  # summarizing links you save on the Reading page
         "tasks": "claude-opus-5-5",  # trip tasks you give the board (deep web research)
+        "hood": "claude-opus-5-5",  # the nightly Under the hood email, written from the code
     },
     "daily_budget_usd": 3.0,
     # Times are US Eastern. newsletter_am / newsletter_pm keep their old names: the morning scan and the daily 1:1.
@@ -40,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
         "newsletter_pm": "19:00",
         "weekly_weekday": 6,  # the weekly 1:1; Monday=0 .. Sunday=6
         "weekly_time": "15:00",
+        "hood": "20:00",  # Under the hood, every night
     },
     "recipients": [],  # empty = EMAIL_TO env var
     "trusted_senders": [],  # besides ALLOWED_EMAIL_DOMAIN: who may use read@ and ask@
@@ -55,6 +57,8 @@ DEFAULTS: dict[str, Any] = {
     "strava_summary": "",  # recent training, refreshed each cycle
     "cos_questions_per_day": 8,  # the daily questions round: 5, 8 or 10
     "ops_alerts": {},  # {job: last time a failure email went out}
+    "hood_start": "2026-12-11",  # night one of the 14-episode Under the hood series
+    "hood_questions": [],  # replies to Under the hood, answered at the top of the next episode
 }
 
 

@@ -31,8 +31,18 @@ class _Reading(llm.Lenient):
     question: str = Field(default="", description="A question the owner asked, if any")
 
 
+def _base(subject: str) -> str:
+    return re.sub(r"^\s*((re|fwd?|aw)\s*:\s*)+", "", subject or "", flags=re.I).strip()
+
+
+def _replies_to(session: Session, subject: str, kind: str) -> bool:
+    base = _base(subject)
+    return bool(base) and session.scalar(select(Newsletter.id).where(Newsletter.subject == base, Newsletter.kind == kind)
+                                         .limit(1)) is not None
+
+
 def _cards_for(session: Session, subject: str) -> list[Card]:
-    base = re.sub(r"^\s*((re|fwd?|aw)\s*:\s*)+", "", subject or "", flags=re.I).strip()
+    base = _base(subject)
     nl = session.scalar(select(Newsletter).where(Newsletter.subject == base, Newsletter.kind.like("cos_%"))
                         .order_by(Newsletter.id.desc()).limit(1)) if base else None
     ids = list(nl.thread_ids or []) if nl else []
@@ -51,6 +61,13 @@ def handle(session: Session, row, text: str) -> str:
     if not words:
         row.status, row.error = "ignored", "empty reply"
         return ""
+    if _replies_to(session, row.subject, "cos_hood"):  # a question for Under the hood: answered in the next episode
+        from app.cos import hood
+
+        hood.save_question(session, words)
+        row.status = "processed"
+        session.commit()
+        return "saved for the next Under the hood"
     candidates = _cards_for(session, row.subject)
     listing = "\n".join(f"[{c.id}] {c.title}" for c in candidates) or "(none)"
     res = llm.generate(
