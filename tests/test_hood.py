@@ -130,3 +130,23 @@ def test_settings_row_and_preview():
     with session_scope() as s:
         assert s.scalar(select(Newsletter).where(Newsletter.kind == "cos_hood")) is None  # a preview isn't kept
         _clean(s)
+
+
+def test_subject_prefix_times_and_cut_text(monkeypatch):
+    from datetime import datetime
+
+    from app.models import JobRun
+
+    assert hood._et(datetime(2026, 12, 11, 11, 1)) == "Fri 6:01 AM"
+    assert hood._cut("looked at 7 items, spent today $0.18", 32) == "looked at 7 items, spent today [cut]"
+    monkeypatch.setattr(hood, "_fake", lambda n, essay, sources: hood._Episode(
+        subject="Under the hood 1/14: The map, what runs where", title="T", closing="c"))
+    with session_scope() as s:
+        _clean(s)
+        s.add(JobRun(job="cycle", key="hood-test-cycle", status="ok", detail="x " * 300, finished_at=datetime(2026, 12, 11, 12, 0)))
+        s.commit()
+        subject, *_ = hood.build(s, day=date(2026, 12, 11))
+        assert subject == "Under the hood 1/14: The map, what runs where"  # not "Under the hood 1/14: Under the hood 1/14: ..."
+        assert "(US Eastern)" in hood.numbers(s) and "[cut]" in hood.numbers(s)
+        s.delete(s.scalar(select(JobRun).where(JobRun.key == "hood-test-cycle")))
+        _clean(s)

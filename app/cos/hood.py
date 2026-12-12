@@ -14,7 +14,7 @@ import html as h
 import logging
 import os
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from pydantic import Field
@@ -109,7 +109,10 @@ each one is asked, why it's built that way, what it costs, and how it fails.
 
 Ground rules:
 - Use only the source files and the numbers given. Never invent code, prompts, numbers, dates or behavior. If
-  something isn't in what you were given, leave it out.
+  something isn't in what you were given, leave it out. When the data doesn't show why something happened, say you
+  can't tell from what you have, or leave it out; don't guess at causes. Text ending in "[cut]" was shortened for
+  you: never read meaning into where it stops.
+- Times in the numbers are US Eastern, the owner's time. Write them that way ("Fri 6:01 AM").
 - Code and prompt excerpts are copied exactly from the source given, a few lines at most, and name their file. An
   excerpt that isn't word for word in that file is removed before sending, so copy carefully.
 - Explain the design choice behind what you show: the alternative and why this one. Say plainly where a choice is
@@ -158,7 +161,8 @@ class _Reply(llm.Lenient):
 
 
 class _Episode(llm.Lenient):
-    subject: str = Field(default="", description="The episode's short name for the email subject, under 60 characters")
+    subject: str = Field(default="", description="The episode's name for the email subject, under 60 characters, "
+                                                 "without 'Under the hood' or a number")
     title: str = ""
     intro: str = ""
     answers: list[_Reply] = Field(default_factory=list, description="One answer per question the owner sent")
@@ -222,6 +226,19 @@ def sources_for(files: list[str]) -> dict[str, str]:
     return out
 
 
+def _et(ts: datetime | None) -> str:
+    """A stored UTC time as the owner reads it: "Fri 6:01 AM"."""
+    if ts is None:
+        return "?"
+    return ts.replace(tzinfo=timezone.utc).astimezone(config.TZ).strftime("%a %-I:%M %p")
+
+
+def _cut(text: str | None, n: int) -> str:
+    """Shortened on a word, marked, so a cut number never reads as a real one ("$0" from "$0.18")."""
+    text = text or ""
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + " [cut]"
+
+
 def numbers(session: Session) -> str:
     """The week's call log by purpose, yesterday's job runs and calls, and one recent card with its trail."""
     week = utcnow() - timedelta(days=7)
@@ -238,21 +255,21 @@ def numbers(session: Session) -> str:
               f"{int(ws or 0)} searches, ${cost or 0:.3f}" for p, m, n, cost, i, o, c, ws, bad in rows]
     day = utcnow() - timedelta(hours=26)
     runs = list(session.scalars(select(JobRun).where(JobRun.started_at >= day).order_by(JobRun.started_at)))
-    lines.append("\nJob runs, last 26 hours (UTC): job, started, status, detail")
-    lines += [f"- {r.job}, {r.started_at:%a %H:%M}, {r.status}, {(r.detail or '')[:160]}" for r in runs] or ["- (none)"]
+    lines.append("\nJob runs, last 26 hours (US Eastern): job, started, status, detail")
+    lines += [f"- {r.job}, {_et(r.started_at)}, {r.status}, {_cut(r.detail, 400)}" for r in runs] or ["- (none)"]
     calls = list(session.scalars(select(LlmCall).where(LlmCall.ts >= day).order_by(LlmCall.ts).limit(60)))
-    lines.append("\nEach Claude call, last 26 hours (UTC): time, purpose, model, input / output / cache-read tokens, "
+    lines.append("\nEach Claude call, last 26 hours (US Eastern): time, purpose, model, input / output / cache-read tokens, "
                  "searches, cost, error")
-    lines += [f"- {c.ts:%a %H:%M}, {c.purpose}, {c.model}, {c.input_tokens} / {c.output_tokens} / "
-              f"{c.cache_read_tokens}, {c.web_searches}, ${c.cost_usd:.4f}{', ERROR ' + c.error[:120] if not c.ok else ''}"
+    lines += [f"- {_et(c.ts)}, {c.purpose}, {c.model}, {c.input_tokens} / {c.output_tokens} / "
+              f"{c.cache_read_tokens}, {c.web_searches}, ${c.cost_usd:.4f}{', ERROR ' + _cut(c.error, 160) if not c.ok else ''}"
               for c in calls] or ["- (none)"]
     lines.append("\n" + _recent_card(session))
     rules = list(session.scalars(select(Instruction).where(Instruction.created_at >= week).order_by(Instruction.id)))
     lines.append("\nRules added this week (source: manual, learned from a tap, or from a question):")
-    lines += [f"- [{r.source}] {r.text[:200]}" for r in rules] or ["- (none)"]
+    lines += [f"- [{r.source}] {_cut(r.text, 200)}" for r in rules] or ["- (none)"]
     qs = list(session.scalars(select(Question).where(Question.created_at >= week).order_by(Question.id).limit(20)))
     lines.append("\nDaily questions this week: kind, status, text, answer, what it changed")
-    lines += [f"- {q.kind}, {q.status}, {q.text[:160]} -> {q.answer or {}} -> "
+    lines += [f"- {q.kind}, {q.status}, {_cut(q.text, 200)} -> {q.answer or {}} -> "
               f"{[c.get('say') for c in (q.changes or [])]}" for q in qs] or ["- (none)"]
     return "\n".join(lines)
 
@@ -266,11 +283,11 @@ def _recent_card(session: Session) -> str:
         return "A recent card: (none in the last two days)"
     subj = session.get(Subject, card.subject_id)
     items = [session.get(Item, i) for i in (card.evidence or [])[:3]]
-    trail = [f"  - item {it.id}: {it.title[:140]} ({it.url[:120]}), score {it.score}, triage note: {it.triage_note[:200]}"
+    trail = [f"  - item {it.id}: {_cut(it.title, 160)} ({it.url[:160]}), score {it.score}, triage note: {_cut(it.triage_note, 240)}"
              for it in items if it is not None]
     return "\n".join([
-        f"A recent card (id {card.id}, {card.kind}, made {card.created_at:%a %H:%M} UTC):",
-        f"  title: {card.title}", f"  body: {card.body[:400]}",
+        f"A recent card (id {card.id}, {card.kind}, made {_et(card.created_at)} US Eastern):",
+        f"  title: {card.title}", f"  body: {_cut(card.body, 400)}",
         f"  subject: {subj.key if subj else '?'} (state {subj.state if subj else '?'})",
         f"  buttons: {[a.get('label') for a in card.actions or []]}",
         f"  How I got here: {card.how}",
@@ -458,7 +475,7 @@ def build(session: Session, *, day: date | None = None, preview: bool = False) -
     except NothingToSend:
         return None
     essay = essay_night(day)
-    name = (ep.subject or ep.title).strip()[:80]
+    name = re.sub(r"^\s*under the hood\b[^:]*:\s*", "", (ep.subject or ep.title).strip(), flags=re.I)[:80]
     subject = f"Under the hood {n}/{len(SYLLABUS)}: {name}" if n else f"Under the hood: what changed this week, {name}"
     kicker = f"{kicker} · {minutes(ep)} MIN"
     model = settings_store.model_for(session, "hood")
