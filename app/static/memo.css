@@ -239,6 +239,11 @@ dialog.why .why-row > span { display: flex; gap: 8px; }
 .trip-head h2 { margin: 0; font-size: 2rem; }
 .trip-head .pill { white-space: nowrap; }
 .sub { color: var(--m-muted); font-size: 0.88rem; margin: 2px 0 12px; }
+.trip-page .sub:has(+ .fwd) { margin-bottom: 2px; }
+.fwd { color: var(--m-muted); font-size: 0.88rem; margin: 0 0 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.fwd span { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.fwd b { color: var(--m-ink); font-weight: 600; overflow-wrap: anywhere; }
+.fwd .b.sm { padding: 1px 9px; font-size: 0.78rem; margin: 0; width: auto; }
 .route { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; scrollbar-width: none; }
 .route .stop { flex: 0 0 auto; border: 1px solid var(--m-line); border-radius: 6px; padding: 6px 10px; font-size: 0.78rem; line-height: 1.3;
   background: var(--m-canvas); color: var(--m-muted); }

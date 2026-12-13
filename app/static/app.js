@@ -457,3 +457,16 @@ document.addEventListener("click", (ev) => {
     }
   });
 })();
+
+// Copy buttons ([data-copy]): the forwarding address on a trip page.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-copy]");
+  if (!btn) return;
+  const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
+  const done = (word) => { btn.textContent = word; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = label; }, 1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(btn.dataset.copy).then(() => done("Copied"), () => done("Select it"));
+  } else {
+    done("Select it");
+  }
+});

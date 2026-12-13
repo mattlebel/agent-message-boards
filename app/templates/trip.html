@@ -33,6 +33,8 @@
 <p class="crumb"><a href="/trips">Trips</a> › {{ trip.name }}</p>
 <div class="trip-head"><h2>{{ trip.name }}</h2><span class="pill">{{ countdown(trip) }}</span></div>
 <p class="sub">{% if trip.destination %}{{ trip.destination }} · {% endif %}{{ when_label(trip.start_date) }}{% if trip.end_date and trip.end_date != trip.start_date %} to {{ when_label(trip.end_date) }}{% endif %}</p>
+{% set fwd = 'travel-planning@' ~ config.INBOUND_DOMAIN %}
+<p class="fwd" title="Flights, stays and bookings land on their days">Forward bookings to <span><b>{{ fwd }}</b> <button class="b sm" type="button" data-copy="{{ fwd }}" aria-label="Copy {{ fwd }}">Copy</button></span></p>
 
 {% if stops %}
 <div class="route" aria-label="Route">{% for st in stops %}<span class="stop {% if here_stop and st.id == here_stop.id %}now{% endif %}"><b>{{ st.city }}</b>{{ stop_dates(st) }}</span>{% endfor %}</div>
@@ -211,7 +213,6 @@
 
 {% else %}
   {% if trip.flights %}<p class="small"><b>Flights:</b> {{ trip.flights }}</p>{% endif %}
-  <p class="small muted">Forward confirmations to travel-planning@{{ config.INBOUND_DOMAIN }}: flights, stays and bookings land on their days.</p>
   <h4>Notes</h4>
   <ul class="small">{% for n in items.notes %}<li>{% if n.url %}<a href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}{% if n.details %} <span class="muted">{{ n.details }}</span>{% endif %}</li>{% else %}<li class="muted">None yet.</li>{% endfor %}</ul>
   <form method="post" action="/trips/{{ trip.id }}/note" class="addform">

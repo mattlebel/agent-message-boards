@@ -80,6 +80,8 @@ def test_trips_end_to_end(monkeypatch):
     assert client.get("/trips").status_code == 200
     page = client.get(f"/trips/{trip_id}")  # the sheet: bookings on their days; ideas wait on the Ideas tab
     assert page.status_code == 200 and "Park Hyatt Kyoto" in page.text and "Kyoto Marathon expo" not in page.text
+    top = page.text.split('class="sheet"')[0]  # the forwarding address sits under the dates, above the plan
+    assert 'Forward bookings to <span><b>travel-planning@in.lebel.io</b>' in top and 'data-copy="travel-planning@in.lebel.io"' in top
     page = client.get(f"/trips/{trip_id}?view=days")
     assert page.status_code == 200 and "Park Hyatt Kyoto" in page.text and "Kyoto Marathon expo" in page.text
     client.post(f"/trip-items/{loose_id}/assign", data={"trip_id": trip_id}, follow_redirects=False)
