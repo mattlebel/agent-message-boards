@@ -1,5 +1,7 @@
 """Starting topics and sources. Runs once (only when there are no topics yet)."""
 
+import logging
+import re
 from datetime import date, datetime
 
 from sqlalchemy import select
@@ -624,6 +626,36 @@ def _save_kickoff_answers(session: Session) -> str:
     return f"saved {saved} answer{'s' if saved != 1 else ''}"
 
 
+BOOKED = re.compile(r"(?i)\b(?:reservation|confirmation|booking|order)\b\s*(?:#|no\.?|number|code)?\s*:?\s*"
+                    r"[A-Z0-9-]*\d[A-Z0-9-]{3,}\b|\bpaid\b")
+
+
+def _email_tickets_on_their_days(session: Session) -> str:
+    """Dec 13, 2026: tickets forwarded to travel-planning@ were filed as events, which wait on the Ideas tab. One with
+    a reservation number or a payment is a booking: it goes on its day."""
+    from app.models import TripItem
+
+    moved = 0
+    for item in session.scalars(select(TripItem).where(TripItem.source == "email", TripItem.kind == "event")):
+        if BOOKED.search(f"{item.title} {item.details}"):
+            item.kind = "reservation"
+            moved += 1
+    return f"{moved} booked event{'s' if moved != 1 else ''} moved onto {'their days' if moved != 1 else 'its day'}"
+
+
+def _flight_landings(session: Session) -> str | None:
+    """Dec 13, 2026: flights from forwarded emails were saved without their landing times. Read those emails again
+    (one quick Claude call each). If it fails, it tries again at the next start."""
+    from app import trips
+
+    try:
+        n = trips.fill_landings(session)
+    except Exception:
+        logging.getLogger(__name__).exception("flight landing backfill failed")
+        return None
+    return f"{n} flight{'s' if n != 1 else ''} now show{'s' if n == 1 else ''} when {'it lands' if n == 1 else 'they land'}"
+
+
 MIGRATIONS = [
     ("2026-11-12-drop-google-news", _drop_google_news),
     ("2026-11-12-haiku-running-searches", _haiku_for_running_searches),
@@ -650,6 +682,8 @@ MIGRATIONS = [
     ("2026-12-09-undated-trip-ideas", _undated_trip_ideas),
     ("2026-12-09-remove-dead-sources", _remove_dead_sources),
     ("2026-12-10-save-kickoff-answers", _save_kickoff_answers),
+    ("2026-12-13-email-tickets-on-their-days", _email_tickets_on_their_days),
+    ("2026-12-13-flight-landings", _flight_landings),
 ]
 
 

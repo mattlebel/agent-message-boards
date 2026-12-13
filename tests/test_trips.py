@@ -200,3 +200,83 @@ def test_trip_finds_restart_migration():
         left = sorted(t.title for t in s.scalars(select(TripItem)))
         assert left == ["Park Hyatt", "from a task", "past find"] and future.last_researched_at is None
         _cleanup(s)
+
+
+def test_forwarded_flights_keep_landing_times_and_paid_tickets_go_on_their_day(monkeypatch):
+    init_db()
+    client = TestClient(app)
+    day1 = trips.today() + timedelta(days=5)
+    d = lambda n, hm="": (day1 + timedelta(days=n)).strftime("%Y-%m-%d") + (f"T{hm}" if hm else "")
+    with session_scope() as s:
+        trip = Trip(name="Test trip", destination="Tokyo", start_date=day1, end_date=day1 + timedelta(days=6))
+        s.add(trip)
+        s.flush()
+        trip_id = trip.id
+        found = [trips._Booking(kind="flight", title="ZZ12 BOS-NRT", starts_at=d(0, "10:55"), ends_at=d(1, "15:15")),
+                 trips._Booking(kind="flight", title="ZZ13 HND-BOS", starts_at=d(5, "16:25"), ends_at=d(5, "15:10")),
+                 trips._Booking(kind="flight", title="ZZ14 BOS-JFK", starts_at=d(0, "07:00"), ends_at=d(0)),  # no time
+                 trips._Booking(kind="event", booked=True, title="Theme park 1-Day Pass x2", starts_at=d(2),
+                                details="Reservation Q12345678, paid"),
+                 trips._Booking(kind="event", title="Lantern festival", starts_at=d(3))]
+        monkeypatch.setattr(llm, "generate", lambda **kw: llm.LlmResult(text="", parsed=trips._Sorted(
+            trip_id=trip_id, items=found)))
+        row = InboundEmail(resend_id="t-land", from_addr="a", to_addrs=["trips@in.lebel.io"], subject="Fwd: test")
+        s.add(row)
+        s.flush()
+        assert trips.process_email(s, row, "itinerary") == 5
+        monkeypatch.undo()
+        got = {i.title: i for i in s.scalars(select(TripItem).where(TripItem.trip_id == trip_id))}
+        assert got["ZZ12 BOS-NRT"].ends_at == day1 + timedelta(days=1, hours=15, minutes=15)
+        assert got["ZZ13 HND-BOS"].ends_at is not None  # across the date line it lands "before" it leaves
+        assert got["ZZ14 BOS-JFK"].ends_at is None  # a date with no time isn't a landing time
+        assert got["Theme park 1-Day Pass x2"].kind == "reservation" and got["Lantern festival"].kind == "event"
+
+    page = client.get(f"/trips/{trip_id}").text  # the sheet: when it lands, on the day and the day after
+    assert "10:55 AM → 3:15 PM next day" in page and "Arrives 3:15 PM" in page and "4:25 PM → 3:10 PM" in page
+    sheet = page.split('class="sheet"')[1]
+    assert "Theme park 1-Day Pass x2" in sheet and "Lantern festival" not in sheet
+    with session_scope() as s:
+        _cleanup(s)
+
+
+def test_landing_backfill_and_ticket_migration(monkeypatch):
+    from app.seed import _email_tickets_on_their_days, _flight_landings
+
+    init_db()
+    day1 = trips.today() + timedelta(days=5)
+    with session_scope() as s:
+        trip = Trip(name="Test trip", destination="Tokyo", start_date=day1, end_date=day1 + timedelta(days=6))
+        row = InboundEmail(resend_id="t-back", from_addr="a", to_addrs=["trips@in.lebel.io"], subject="Fwd: eTicket",
+                           text="ZZ12 10:55 AM 03:15 PM")
+        s.add_all([trip, row])
+        s.flush()
+        leg = TripItem(trip_id=trip.id, kind="flight", title="ZZ12 BOS-NRT", source="email", inbound_id=row.id,
+                       starts_at=day1 + timedelta(hours=10, minutes=55))
+        paid = TripItem(trip_id=trip.id, kind="event", title="Museum tickets", details="Reservation A0012345, 2 adults",
+                        source="email", starts_at=day1)
+        found = TripItem(trip_id=trip.id, kind="event", title="Night market", source="research", details="Reservation X9999")
+        unbooked = TripItem(trip_id=trip.id, kind="event", title="Parade", source="email", details="Starts at noon")
+        s.add_all([leg, paid, found, unbooked])
+        s.flush()
+        calls = []
+
+        def reread(**kw):
+            calls.append(kw["purpose"])
+            return llm.LlmResult(text="", parsed=trips._Sorted(trip_id=trip.id, items=[trips._Booking(
+                kind="flight", title="ZZ12 BOS-NRT", starts_at=f"{day1:%Y-%m-%d}T10:55",
+                ends_at=f"{day1 + timedelta(days=1):%Y-%m-%d}T15:15")]))
+        monkeypatch.setattr(llm, "generate", reread)
+        assert _flight_landings(s) == "1 flight now shows when it lands" and calls == ["trip_email"]
+        assert leg.ends_at == day1 + timedelta(days=1, hours=15, minutes=15)
+        assert _flight_landings(s) == "0 flights now show when they land" and len(calls) == 1  # nothing left to read
+
+        def broken(**kw):
+            raise RuntimeError("down")
+        leg.ends_at = None
+        monkeypatch.setattr(llm, "generate", broken)
+        assert _flight_landings(s) is None  # not marked done: it tries again next start
+        monkeypatch.undo()
+
+        assert _email_tickets_on_their_days(s) == "1 booked event moved onto its day"
+        assert (paid.kind, found.kind, unbooked.kind) == ("reservation", "event", "event")
+        _cleanup(s)

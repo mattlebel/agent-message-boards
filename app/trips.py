@@ -89,10 +89,16 @@ def countdown(trip: Trip) -> str:
 
 
 class _Booking(llm.Lenient):
-    kind: str = Field(default="note", description="flight, hotel, reservation (restaurant, tickets, tour), event, idea or note")
+    kind: str = Field(default="note", description=(
+        "flight, hotel, reservation (anything booked or paid for: restaurant, tickets, passes, tours), "
+        "event (a dated happening not booked yet), idea or note"))
+    booked: bool = Field(default=False, description=(
+        "True when the email shows it is booked or paid for: a confirmation or reservation number, tickets, a receipt"))
     title: str = Field(default="", description="Short, e.g. 'JL7 BOS-NRT' or 'Park Hyatt Kyoto, 3 nights'")
-    starts_at: str = Field(default="", description="ISO date or date-time it happens, local to the place, if known")
-    ends_at: str = Field(default="", description="For hotels: the check-out date")
+    starts_at: str = Field(default="", description="ISO date or date-time it happens or departs, local to the place, if known")
+    ends_at: str = Field(default="", description=(
+        "For flights: when it lands, as an ISO date-time local to where it lands (often the next day). "
+        "For hotels: the check-out date"))
     city: str = Field(default="", description="For hotels: the city, e.g. 'Osaka'")
     details: str = Field(default="", description="The useful specifics in one or two lines: times, confirmation code, address")
     url: str = ""
@@ -103,11 +109,9 @@ class _Sorted(llm.Lenient):
     items: list[_Booking] = Field(default_factory=list)
 
 
-def process_email(session: Session, row, text: str) -> int:
-    """File a forwarded email into a trip. Returns how many items were added."""
-    trips = upcoming(session)
+def _read_email(row, text: str, trips: list[Trip]) -> _Sorted:
     listing = "\n".join(f"- id {t.id}: {describe(t)}" for t in trips) or "(no trips yet)"
-    res = llm.generate(
+    return llm.generate(
         purpose="trip_email", role="fast",
         system=("You file travel emails (confirmations, itineraries, tickets, ideas) into the right planned trip "
                 "by destination and dates, and pull out what matters. Skip marketing filler."),
@@ -115,22 +119,73 @@ def process_email(session: Session, row, text: str) -> int:
         max_tokens=3000, effort="low", schema=_Sorted, critical=True,
         fake=lambda: _Sorted(trip_id=trips[0].id if trips else 0,
                              items=[_Booking(kind="note", title=row.subject or "Forwarded email")]),
-    )
-    sorted_ = res.parsed
+    ).parsed
+
+
+def _kind(b: _Booking) -> str:
+    kind = b.kind if b.kind in ("flight", "hotel", "reservation", "event", "idea", "note") else "note"
+    return "reservation" if b.booked and kind in ("event", "idea", "note") else kind  # paid tickets go on their day
+
+
+def _lands(b: _Booking, departs: datetime | None) -> datetime | None:
+    """A flight's landing time, local to where it lands. Across the date line it can read earlier than the
+    departure (HND 4:25 PM to EWR 3:15 PM the same day), so only a time more than a day off is dropped."""
+    lands = _parse_when(b.ends_at)
+    if lands is None or (lands.hour, lands.minute) == (0, 0):
+        return None
+    if departs is not None and not timedelta(days=-1) <= lands - departs <= timedelta(days=2):
+        return None
+    return lands
+
+
+def process_email(session: Session, row, text: str) -> int:
+    """File a forwarded email into a trip. Returns how many items were added."""
+    trips = upcoming(session)
+    sorted_ = _read_email(row, text, trips)
     trip_id = sorted_.trip_id if any(t.id == sorted_.trip_id for t in trips) else None
     added = 0
     for b in sorted_.items[:12]:
-        kind = b.kind if b.kind in ("flight", "hotel", "reservation", "event", "idea", "note") else "note"
+        kind, starts = _kind(b), _parse_when(b.starts_at)
         session.add(TripItem(
             trip_id=trip_id, kind=kind, title=b.title[:500] or row.subject,
             details=b.details[:2000], url=b.url if b.url.startswith("http") else "",
-            starts_at=_parse_when(b.starts_at), source="email", inbound_id=row.id,
+            starts_at=starts, ends_at=_lands(b, starts) if kind == "flight" else None,
+            source="email", inbound_id=row.id,
         ))
         if kind == "hotel" and trip_id:
             stay_from_hotel(session, session.get(Trip, trip_id), b)
         added += 1
     session.flush()
     return added
+
+
+def _flight_no(title: str) -> str:
+    return (title or "").split(" ")[0].upper()
+
+
+def fill_landings(session: Session) -> int:
+    """Flights filed from a forwarded email before landing times were kept: read each email again for them."""
+    from app.models import InboundEmail
+
+    missing: dict[int, list[TripItem]] = {}
+    for item in session.scalars(select(TripItem).where(TripItem.source == "email", TripItem.kind == "flight",
+                                                       TripItem.ends_at.is_(None), TripItem.inbound_id.is_not(None))):
+        missing.setdefault(item.inbound_id, []).append(item)
+    filled = 0
+    for inbound_id, flights in missing.items():
+        row = session.get(InboundEmail, inbound_id)
+        if row is None or not row.text:
+            continue
+        found = [b for b in _read_email(row, row.text, upcoming(session)).items if _kind(b) == "flight"]
+        for item in flights:
+            b = next((b for b in found if _flight_no(b.title) == _flight_no(item.title)), None) or next(
+                (b for b in found if _parse_when(b.starts_at) == item.starts_at), None)
+            lands = _lands(b, item.starts_at) if b else None
+            if lands:
+                item.ends_at = lands
+                filled += 1
+    session.flush()
+    return filled
 
 
 def stay_from_hotel(session: Session, trip: Trip, b: _Booking) -> TripStop | None:
